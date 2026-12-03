@@ -211,7 +211,8 @@ void Math::execute([[maybe_unused]] const dnnl::stream& strm) {
         break;
     case Algorithm::MathSoftPlus:
         cpu_parallel->parallel_for(dataSize, [&](size_t i) {
-            dst_data[i] = logf(expf(src_data[i]) + 1);
+            float x = src_data[i];
+            dst_data[i] = std::max(x, 0.0F) + log1pf(expf(-std::abs(x)));
         });
         break;
     case Algorithm::MathSoftsign:
