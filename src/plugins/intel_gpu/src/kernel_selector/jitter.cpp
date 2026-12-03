@@ -115,6 +115,11 @@ JitTerm log(const JitTerm& arg) {
     return jit_term;
 }
 
+JitTerm log1p(const JitTerm& arg) {
+    JitTerm jit_term{"(log1p(" + arg.str() + "))"};
+    return jit_term;
+}
+
 JitTerm sqrt(const JitTerm& arg) {
     JitTerm jit_term{"(sqrt(" + arg.str() + "))"};
     return jit_term;
@@ -1386,7 +1391,7 @@ JitConstants MakeActivationJitConstants(ActivationFunction activation_function,
             auto offset = disable_type_conversion ? "m"_jit : to_type("m"_jit);
             auto bias = disable_type_conversion ? "n"_jit : to_type("n"_jit);
             const JitTerm shifted = input - offset;
-            const JitTerm softplus = max_func(shifted, zero) + log(one + exp(neg(abs_func(shifted))));
+            const JitTerm softplus = max_func(shifted, zero) + log1p(exp(neg(abs_func(shifted))));
             const JitTerm slope_literal{std::to_string(ov::intel_gpu::op::swoosh_constants::slope)};
             const JitTerm slope = disable_type_conversion ? slope_literal : to_type(slope_literal);
             jitConstants.AddConstant(MakeJitConstant(

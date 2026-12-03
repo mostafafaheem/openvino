@@ -1010,7 +1010,7 @@ JitConstants make_activation_jit_constants(const std::string& suffix,
         const JitTerm slope_literal{std::to_string(ov::intel_gpu::op::swoosh_constants::slope)};
         const JitTerm slope = convert_to_type(slope_literal, calc_dt);
         const JitTerm shifted = input - offset;
-        const JitTerm softplus = max(shifted, zero) + log(one + exp(neg(abs(shifted))));
+        const JitTerm softplus = max(shifted, zero) + log1p(exp(neg(abs(shifted))));
         jit.add(make_jit_constant(macro_def, softplus - slope * input - bias));
         break;
     }

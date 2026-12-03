@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2018-2026 Intel Corporation
+// Copyright (C) 2018-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 //
 
@@ -295,6 +295,9 @@ inline JitTerm atanh(const JitTerm& arg) {
 }
 inline JitTerm log(const JitTerm& arg) {
     return JitTerm{"log(" + arg.str() + ")"};
+}
+inline JitTerm log1p(const JitTerm& arg) {
+    return JitTerm{"log1p(" + arg.str() + ")"};
 }
 inline JitTerm log2(const JitTerm& arg) {
     return JitTerm{"log2(" + arg.str() + ")"};
