@@ -326,7 +326,8 @@ void EltwiseRefExecutor<T, Enable>::execFloatingPoint(const jit_eltwise_call_arg
 
     // Generic execution
     std::shared_ptr<dnnl::impl::cpu::ref_eltwise_scalar_fwd_t> ref_eltwise_injector = nullptr;
-    if (this->m_opData.onednnAlgorithm != dnnl::algorithm::undef) {
+    if (this->m_opData.onednnAlgorithm != dnnl::algorithm::undef &&
+        this->m_opData.algo != Algorithm::EltwiseSoftRelu) {
         ref_eltwise_injector = std::make_shared<dnnl::impl::cpu::ref_eltwise_scalar_fwd_t>(
             static_cast<dnnl_alg_kind_t>(this->m_opData.onednnAlgorithm),
             static_cast<float>(this->m_opData.alpha),
@@ -355,7 +356,6 @@ void EltwiseRefExecutor<T, Enable>::execFloatingPoint(const jit_eltwise_call_arg
             case Algorithm::EltwiseSigmoid:
             case Algorithm::EltwiseAbs:
             case Algorithm::EltwiseSqrt:
-            case Algorithm::EltwiseSoftRelu:
             case Algorithm::EltwiseClamp:
             case Algorithm::EltwiseSwish:
             case Algorithm::EltwiseHswish:
@@ -365,6 +365,11 @@ void EltwiseRefExecutor<T, Enable>::execFloatingPoint(const jit_eltwise_call_arg
             case Algorithm::EltwiseRoundHalfAwayFromZero:
                 *dst_ptr_f = ref_eltwise_injector->compute_scalar(src_f[0]);
                 break;
+            case Algorithm::EltwiseSoftRelu: {
+                const auto x = static_cast<double>(src_f[0]);
+                *dst_ptr_f = static_cast<T>((x > 0.0 ? x : 0.0) + std::log1p(std::exp(-std::abs(x))));
+                break;
+            }
             case Algorithm::EltwiseAdd:
                 *dst_ptr_f = src_f[0] + src_f[1];
                 break;

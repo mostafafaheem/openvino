@@ -6,6 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 #include "base_reference_test.hpp"
 
 using namespace reference_tests;
@@ -66,10 +69,25 @@ template <element::Type_t IN_ET>
 std::vector<SoftPlusParams> generateSoftPlusFloatParams() {
     using T = typename element_type_traits<IN_ET>::value_type;
 
-    std::vector<SoftPlusParams> softPlusParams{SoftPlusParams(ov::PartialShape{4},
-                                                              IN_ET,
-                                                              std::vector<T>{-1.0, 0.0, 1.0, 20.0},
-                                                              std::vector<T>{0.31326166, 0.69314718, 1.3132616, 20.0})};
+    const auto inf = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<SoftPlusParams> softPlusParams{
+        SoftPlusParams(ov::PartialShape{4},
+                       IN_ET,
+                       std::vector<T>{-1.0, 0.0, 1.0, 20.0},
+                       std::vector<T>{0.31326166, 0.69314718, 1.3132616, 20.0}),
+        SoftPlusParams(ov::PartialShape{5},
+                       IN_ET,
+                       std::vector<T>{static_cast<T>(-20.0),
+                                      static_cast<T>(-100.0),
+                                      static_cast<T>(-inf),
+                                      static_cast<T>(inf),
+                                      static_cast<T>(nan)},
+                       std::vector<T>{static_cast<T>(std::log1p(std::exp(-20.0))),
+                                      static_cast<T>(std::log1p(std::exp(-100.0))),
+                                      static_cast<T>(0.0),
+                                      static_cast<T>(inf),
+                                      static_cast<T>(nan)})};
     return softPlusParams;
 }
 
