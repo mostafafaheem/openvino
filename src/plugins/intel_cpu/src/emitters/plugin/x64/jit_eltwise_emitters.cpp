@@ -2443,6 +2443,107 @@ void jit_erf_emitter::emit_data() const {
     m_exp_emitter->emit_data();
 }
 
+/// SOFTPLUS ///
+jit_softplus_emitter::jit_softplus_emitter(x64::jit_generator_t* host,
+                                           x64::cpu_isa_t host_isa,
+                                           ov::element::Type exec_prc)
+    : jit_emitter(host, host_isa, exec_prc) {
+    m_exp_emitter = std::make_unique<jit_exp_emitter>(host, host_isa, exec_prc);
+    prepare_table();
+}
+
+size_t jit_softplus_emitter::get_inputs_num() const {
+    return 1;
+}
+
+std::set<std::vector<element::Type>> jit_softplus_emitter::get_supported_precisions(
+    [[maybe_unused]] const std::shared_ptr<ov::Node>& node) {
+    return {{element::f32}};
+}
+
+void jit_softplus_emitter::emit_impl(const std::vector<size_t>& in_vec_idxs,
+                                     const std::vector<size_t>& out_vec_idxs) const {
+    if (host_isa_ == x64::sse41) {
+        emit_isa<x64::sse41>(in_vec_idxs, out_vec_idxs);
+    } else if (host_isa_ == x64::avx2) {
+        emit_isa<x64::avx2>(in_vec_idxs, out_vec_idxs);
+    } else if (host_isa_ == x64::avx512_core) {
+        emit_isa<x64::avx512_core>(in_vec_idxs, out_vec_idxs);
+    } else {
+        OV_CPU_JIT_EMITTER_THROW("Unsupported ISA ", host_isa_);
+    }
+}
+
+template <x64::cpu_isa_t isa>
+void jit_softplus_emitter::emit_isa(const std::vector<size_t>& in_vec_idxs,
+                                    const std::vector<size_t>& out_vec_idxs) const {
+    using Vmm = typename conditional3<isa == x64::sse41, Xmm, isa == x64::avx2, Ymm, Zmm>::type;
+    auto vmm_src = Vmm(in_vec_idxs[0]);
+    auto vmm_dst = Vmm(out_vec_idxs[0]);
+
+    auto vmm_aux0 = Vmm(aux_vec_idxs[0]);
+    auto vmm_aux1 = Vmm(aux_vec_idxs[1]);
+    auto vmm_pos = Vmm(aux_vec_idxs.back());
+
+    // softplus(x) = max(0, x) + log1p(exp(-|x|))
+    // Keep vmm_src as the second operand of vmaxps so NaN is preserved.
+    h->uni_vpxor(vmm_pos, vmm_pos, vmm_pos);
+    h->uni_vmaxps(vmm_pos, vmm_pos, vmm_src);
+
+    // vmm_dst = -|x| (setting sign bit preserves NaN and turns +-inf into -inf)
+    h->uni_vmovups(vmm_dst, vmm_src);
+    h->uni_vorps(vmm_dst, vmm_dst, table_val("sign_mask"));
+
+    // vmm_dst = y = exp(-|x|) in [0, 1]
+    auto exp_aux_vec_idxs = aux_vec_idxs;
+    exp_aux_vec_idxs.pop_back();
+    m_exp_emitter->emit_code({static_cast<size_t>(vmm_dst.getIdx())},
+                             {static_cast<size_t>(vmm_dst.getIdx())},
+                             exp_aux_vec_idxs);
+
+    // Compute log1p(y) for y in [0, 1] without cancellation for tiny y:
+    // Let s = 2y / (2 + y) in [0, 2/3], u = s^2 in [0, 4/9].
+    // Then log(1 + y) = log((2 + s) / (2 - s)) = s * (1 + u * Q(u)),
+    // where Q(u) = 1/12 + u/80 + u^2/448 + ...
+    h->uni_vmovups(vmm_aux0, table_val("two"));
+    h->uni_vaddps(vmm_aux0, vmm_aux0, vmm_dst);  // 2 + y
+    h->uni_vaddps(vmm_dst, vmm_dst, vmm_dst);    // 2 * y
+    h->uni_vdivps(vmm_dst, vmm_dst, vmm_aux0);   // s = 2y / (2 + y)
+
+    h->uni_vmovups(vmm_aux0, vmm_dst);
+    h->uni_vmulps(vmm_aux0, vmm_aux0, vmm_dst);  // u = s^2
+
+    h->uni_vmovups(vmm_aux1, table_val("log1p_pol3"));
+    h->uni_vfmadd213ps(vmm_aux1, vmm_aux0, table_val("log1p_pol2"));
+    h->uni_vfmadd213ps(vmm_aux1, vmm_aux0, table_val("log1p_pol1"));
+    h->uni_vfmadd213ps(vmm_aux1, vmm_aux0, table_val("log1p_pol0"));
+
+    h->uni_vmulps(vmm_aux0, vmm_aux0, vmm_dst);       // s * u
+    h->uni_vfmadd213ps(vmm_aux1, vmm_aux0, vmm_dst);  // log1p(y) = s + s * u * Q(u)
+
+    h->uni_vmovups(vmm_dst, vmm_pos);
+    h->uni_vaddps(vmm_dst, vmm_dst, vmm_aux1);  // max(0, x) + log1p(y)
+}
+
+void jit_softplus_emitter::register_table_entries() {
+    push_arg_entry_of("sign_mask", 0x80000000, true);
+    push_arg_entry_of("two", 0x40000000, true);  // 2.0f
+
+    push_arg_entry_of("log1p_pol0", 0x3daaaaa2, true);  // 0.0833332688f (~1/12)
+    push_arg_entry_of("log1p_pol1", 0x3c4cd83c, true);  // 0.0125027262f (~1/80)
+    push_arg_entry_of("log1p_pol2", 0x3b1083bc, true);  // 0.0022051176f (~1/448)
+    push_arg_entry_of("log1p_pol3", 0x3a098201, true);  // 0.0005245507f (~1/2304)
+}
+
+size_t jit_softplus_emitter::aux_vecs_count() const {
+    return host_isa_ == x64::avx512_core ? 3UL : 4UL;
+}
+
+void jit_softplus_emitter::emit_data() const {
+    jit_emitter::emit_data();
+    m_exp_emitter->emit_data();
+}
+
 /// SOFT SIGN ///
 jit_soft_sign_emitter::jit_soft_sign_emitter(x64::jit_generator_t* host,
                                              x64::cpu_isa_t host_isa,

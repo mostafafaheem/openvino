@@ -177,6 +177,62 @@ INSTANTIATE_TEST_SUITE_P(smoke_ExpNan_CPU, ExpNanLayerCPUTest,
         ::testing::Values(false, true)),
     ExpNanLayerCPUTest::getTestCaseName);
 
+/* ============= SoftPlus with negative inputs, NaN and inf ============= */
+class SoftPlusNegativeLayerCPUTest : public ActivationLayerCPUTest {
+protected:
+    static constexpr float kTestValues[] = {
+        -80.0f, -50.0f, -20.0f, -17.0f, -16.6f, -16.3f, -16.0f, -15.0f, -12.0f, -10.0f, -5.0f, 0.0f, 5.0f, 20.0f, 100.0f,
+    };
+
+    void generate_inputs(const std::vector<ov::Shape>& targetInputStaticShapes) override {
+        ActivationLayerCPUTest::generate_inputs(targetInputStaticShapes);
+        auto* data = inputs.begin()->second.data<float>();
+        const size_t size = inputs.begin()->second.get_size();
+        const size_t n_vals = std::size(kTestValues);
+        ASSERT_GE(size, n_vals + 4);
+        for (size_t i = 0; i < n_vals; ++i) {
+            data[i] = kTestValues[i];
+        }
+        data[n_vals + 0] = std::numeric_limits<float>::quiet_NaN();
+        data[n_vals + 1] = -std::numeric_limits<float>::quiet_NaN();
+        data[n_vals + 2] = std::numeric_limits<float>::infinity();
+        data[n_vals + 3] = -std::numeric_limits<float>::infinity();
+    }
+
+    void compare(const std::vector<ov::Tensor>& expected, const std::vector<ov::Tensor>& actual) override {
+        ActivationLayerCPUTest::compare(expected, actual);
+        const auto* out = actual[0].data<const float>();
+        const size_t n_vals = std::size(kTestValues);
+        for (size_t i = 0; i < n_vals; ++i) {
+            const double x = static_cast<double>(kTestValues[i]);
+            const double ref = (x > 0.0 ? x : 0.0) + std::log1p(std::exp(-std::abs(x)));
+            const double rel_err = std::abs(static_cast<double>(out[i]) - ref) / ref;
+            EXPECT_LT(rel_err, 1e-5) << "softplus(" << kTestValues[i] << ") = " << out[i] << ", expected " << ref;
+        }
+        EXPECT_TRUE(std::isnan(out[n_vals + 0])) << "softplus(NaN) is " << out[n_vals + 0];
+        EXPECT_TRUE(std::isnan(out[n_vals + 1])) << "softplus(-NaN) is " << out[n_vals + 1];
+        EXPECT_EQ(out[n_vals + 2], std::numeric_limits<float>::infinity());
+        EXPECT_EQ(out[n_vals + 3], 0.0f);
+    }
+};
+
+TEST_P(SoftPlusNegativeLayerCPUTest, CompareWithRefs) {
+    run();
+    CheckPluginRelatedResults(compiledModel, "Eltwise");
+}
+
+INSTANTIATE_TEST_SUITE_P(smoke_SoftPlusNegative_CPU, SoftPlusNegativeLayerCPUTest,
+    ::testing::Combine(
+        ::testing::ValuesIn(static_shapes_to_test_representation(basic3D())),
+        ::testing::Values(activationShapes()),
+        ::testing::Values(std::make_pair(SoftPlus, std::vector<float>{})),
+        ::testing::Values(ov::element::f32),
+        ::testing::Values(ov::element::f32),
+        ::testing::Values(ov::element::f32),
+        ::testing::ValuesIn(filterCPUSpecificParams(cpuParams3D())),
+        ::testing::Values(false)),
+    SoftPlusNegativeLayerCPUTest::getTestCaseName);
+
 }  // namespace
 }  // namespace Activation
 }  // namespace test

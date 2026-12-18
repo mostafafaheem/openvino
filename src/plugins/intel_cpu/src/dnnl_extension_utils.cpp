@@ -310,8 +310,7 @@ bool DnnlExtensionUtils::isUnarySupportedAsPostOp([[maybe_unused]] Algorithm alg
                   Algorithm::EltwiseRoundHalfToEven,
                   Algorithm::EltwiseRoundHalfAwayFromZero,
                   Algorithm::EltwiseAbs,
-                  Algorithm::EltwiseSqrt,
-                  Algorithm::EltwiseSoftRelu);
+                  Algorithm::EltwiseSqrt);
 #else
     return false;
 #endif
