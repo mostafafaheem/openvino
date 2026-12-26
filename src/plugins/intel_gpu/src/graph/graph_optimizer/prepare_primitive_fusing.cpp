@@ -1,10 +1,13 @@
 // Copyright (C) 2018-2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 //
+#include <cmath>
+#include <cstring>
 #include <deque>
 #include <list>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +17,7 @@
 #include "broadcast_inst.h"
 #include "crop_inst.h"
 #include "cum_sum_inst.h"
+#include "data_inst.h"
 #include "depth_to_space_inst.h"
 #include "dynamic_quantize_inst.h"
 #include "eltwise_inst.h"
@@ -652,6 +656,43 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
         });
     };
 
+#ifdef ENABLE_ONEDNN_FOR_GPU
+    // oneDNN eltwise_clip bakes alpha/beta into the JIT kernel key, so models with per-layer clamp bounds
+    // compile a separate GEMM binary for every layer (and again for every runtime M bucket).
+    // When multiple distinct clamp bounds appear on oneDNN FCs, lower clamp to binary_max + binary_min
+    // with scalar data buffers so all layers share the same GEMM binary.
+    bool use_binary_clamp_for_onednn_fc = false;
+    if (lo.has_all_enabled_onednn_impls_optimization_attribute()) {
+        std::set<std::pair<uint32_t, uint32_t>> distinct_fc_clamp_bounds;
+        for (auto* n : p.get_processing_order()) {
+            if (!n->is_type<activation>() || n->is_output() || n->is_constant()) {
+                continue;
+            }
+            auto& act = n->as<activation>();
+            const auto act_prim = act.get_primitive();
+            if (act_prim->activation_function != activation_func::clamp ||
+                act_prim->additional_params_input.is_valid() ||
+                act.get_dependencies().empty()) {
+                continue;
+            }
+            auto& dep = act.get_dependency(0);
+            if (!dep.is_type<fully_connected>() ||
+                lo.get_preferred_impl_type(dep, format::any) != impl_types::onednn) {
+                continue;
+            }
+            uint32_t lo_bits = 0;
+            uint32_t hi_bits = 0;
+            std::memcpy(&lo_bits, &act_prim->additional_params.a, sizeof(lo_bits));
+            std::memcpy(&hi_bits, &act_prim->additional_params.b, sizeof(hi_bits));
+            distinct_fc_clamp_bounds.emplace(lo_bits, hi_bits);
+            if (distinct_fc_clamp_bounds.size() > 2) {
+                use_binary_clamp_for_onednn_fc = true;
+                break;
+            }
+        }
+    }
+#endif
+
     auto itr = p.get_processing_order().begin();
     while (itr != p.get_processing_order().end()) {
         auto node_itr = itr++;
@@ -1177,6 +1218,104 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
             if (lo.has_all_enabled_onednn_impls_optimization_attribute() && input.is_type<reorder>()) {
                 return;
             }
+
+#ifdef ENABLE_ONEDNN_FOR_GPU
+            if (use_binary_clamp_for_onednn_fc &&
+                activation_func == cldnn::activation_func::clamp &&
+                !activation_node.get_primitive()->additional_params_input.is_valid() &&
+                !activation_node.has_fused_primitives() &&
+                !activation_node.get_users().empty() &&
+                input.is_type<fully_connected>() &&
+                lo.get_preferred_impl_type(input, format::any) == impl_types::onednn) {
+                const auto act_prim = activation_node.get_primitive();
+                const float lo_val = act_prim->additional_params.a;
+                const float hi_val = act_prim->additional_params.b;
+                const auto in_layout = input.get_output_layout();
+                const auto act_layout = activation_node.get_output_layout();
+                const auto fc_input_size = input.as<fully_connected>().get_primitive()->input_size;
+                const bool need_lo = !std::isinf(lo_val) || lo_val > 0.0F;
+                const bool need_hi = !std::isinf(hi_val) || hi_val < 0.0F;
+                const bool rank_matches = !p.is_new_shape_infer() ||
+                                          (in_layout.get_partial_shape().rank().is_static() &&
+                                           in_layout.get_partial_shape().size() == fc_input_size);
+                if (data_type_traits::is_floating_point(in_layout.data_type) &&
+                    act_layout.data_type == in_layout.data_type &&
+                    !std::isnan(lo_val) && !std::isnan(hi_val) && lo_val <= hi_val &&
+                    (need_lo || need_hi) &&
+                    fc_input_size >= 2 && fc_input_size <= 6 &&
+                    rank_matches) {
+                    const auto act_id = activation_node.id();
+                    const layout bound_layout(ov::PartialShape(std::vector<ov::Dimension>(fc_input_size, 1)),
+                                              data_types::f32,
+                                              format::get_default_format(fc_input_size));
+
+                    auto make_bound_const = [&](const std::string& suffix, float val) -> program_node& {
+                        auto mem = p.get_engine().allocate_memory(bound_layout, false);
+                        {
+                            mem_lock<float, mem_lock_type::write> lock(mem, p.get_stream());
+                            lock.data()[0] = val;
+                        }
+                        auto data_prim = std::make_shared<data>(act_id + suffix, mem);
+                        auto& data_node = p.get_or_create(data_prim);
+                        data_node.recalc_output_layout(false);
+                        p.get_inputs().push_back(&data_node);
+                        p.get_processing_order().insert(&input, &data_node);
+                        return data_node;
+                    };
+
+                    auto make_bound_eltw = [&](const std::string& suffix,
+                                               program_node& lhs,
+                                               program_node& rhs,
+                                               eltwise_mode mode) -> program_node& {
+                        auto eltw_prim = std::make_shared<eltwise>(act_id + suffix,
+                                                                   std::vector<input_info>{input_info(lhs.id()), input_info(rhs.id())},
+                                                                   mode);
+                        eltw_prim->output_data_types = {act_layout.data_type};
+                        eltw_prim->origin_op_name = act_prim->origin_op_name;
+                        eltw_prim->origin_op_type_name = act_prim->origin_op_type_name;
+                        auto& eltw_node = p.get_or_create(eltw_prim);
+                        p.add_connection(lhs, eltw_node);
+                        p.add_connection(rhs, eltw_node);
+                        eltw_node.recalc_output_layout(false);
+                        return eltw_node;
+                    };
+
+                    std::vector<program_node*> to_fuse;
+                    program_node* chain = &input;
+                    if (need_lo) {
+                        auto& lo_node = make_bound_const("_clamp_lo", lo_val);
+                        chain = &make_bound_eltw("_clamp_max", *chain, lo_node, eltwise_mode::max);
+                        to_fuse.push_back(chain);
+                    }
+                    if (need_hi) {
+                        auto& hi_node = make_bound_const("_clamp_hi", hi_val);
+                        chain = &make_bound_eltw("_clamp_min", *chain, hi_node, eltwise_mode::min);
+                        to_fuse.push_back(chain);
+                    }
+
+                    for (auto* user : activation_node.get_users()) {
+                        size_t dep_idx = 0;
+                        for (const auto& dep : user->get_dependencies()) {
+                            if (dep.first->id() == act_id) {
+                                break;
+                            }
+                            dep_idx++;
+                        }
+                        fusing_history[user->id()].push_back(std::make_pair(act_id, dep_idx));
+                    }
+
+                    p.add_optimized_primitive_info(act_id, {input.id()});
+                    p.remove_connection(input, activation_node);
+                    p.replace_all_usages(activation_node, *chain);
+
+                    for (auto* eltw_node : to_fuse) {
+                        p.fuse_nodes(input, *eltw_node, &fusing_history);
+                    }
+                    recalc_processing_order = true;
+                    return;
+                }
+            }
+#endif
 
             p.fuse_nodes(input, activation_node, &fusing_history);
         };

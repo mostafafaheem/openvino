@@ -1616,4 +1616,120 @@ TEST_P(fc_fp16_eltwise_sum_post_op_cap, activation_chain) {
 INSTANTIATE_TEST_SUITE_P(fusings_gpu, fc_fp16_eltwise_sum_post_op_cap, ::testing::ValuesIn(std::vector<fully_connected_test_params>{
     fully_connected_test_params{ CASE_FC_FP16_1, 0, 0 },
 }));
+
+// Multiple FCs with distinct Clamp bounds should lower Clamp to binary_max + binary_min
+// post-ops so oneDNN shares a single GEMM binary across layers while matching the unfused output.
+class fc_fp16_multi_clamp_binary_fusion : public FullyConnectedFusingTestOneDNN {
+public:
+    void run_test(bool dynamic_shape) {
+        if (!engine.get_device_info().supports_immad)
+            GTEST_SKIP();
+
+        const int64_t K = 64;
+        const int64_t N = 64;
+        const std::vector<std::pair<float, float>> bounds = {
+            {-0.5f, 0.75f},
+            {-1.25f, 0.5f},
+            {-0.25f, 1.5f},
+        };
+
+        auto in_layout = dynamic_shape
+                             ? layout{ov::PartialShape{ov::Dimension::dynamic(), K}, data_types::f16, format::bfyx}
+                             : layout{ov::PartialShape{4, K}, data_types::f16, format::bfyx};
+        auto w_layout = layout{ov::PartialShape{N, K}, data_types::f16, format::bfyx};
+
+        topology topo_fused;
+        topology topo_ref;
+        for (auto* topo : {&topo_fused, &topo_ref}) {
+            topo->add(input_layout("input", in_layout));
+        }
+
+        std::string prev = "input";
+        for (size_t i = 0; i < bounds.size(); i++) {
+            auto w_mem = get_mem(w_layout, -1, 1);
+            auto w_name = "weights_" + std::to_string(i);
+            auto fc_name = "fc_" + std::to_string(i);
+            auto clamp_name = "clamp_" + std::to_string(i);
+            for (auto* topo : {&topo_fused, &topo_ref}) {
+                topo->add(data(w_name, w_mem));
+                topo->add(fully_connected(fc_name, input_info(prev), w_name, "", 2, 2));
+                topo->add(activation(clamp_name, input_info(fc_name), activation_func::clamp, {bounds[i].first, bounds[i].second}));
+            }
+            prev = clamp_name;
+        }
+        for (auto* topo : {&topo_fused, &topo_ref}) {
+            topo->add(reorder("out", input_info(prev), format::bfyx, data_types::f32));
+        }
+
+        ExecutionConfig cfg_f = cfg_fused;
+        ExecutionConfig cfg_r = cfg_not_fused;
+        if (dynamic_shape) {
+            cfg_f.set_property(ov::intel_gpu::allow_new_shape_infer(true));
+            cfg_r.set_property(ov::intel_gpu::allow_new_shape_infer(true));
+        }
+
+        network net_ref(engine, topo_ref, cfg_r);
+        network net_fused(engine, topo_fused, cfg_f);
+
+        auto primitives_info = net_fused.get_primitives_info();
+        std::stringstream prim_trace;
+        for (const auto& info : primitives_info) {
+            prim_trace << info.original_id << " (" << info.kernel_id << ") fused=[";
+            for (const auto& fid : info.c_fused_ids) {
+                prim_trace << fid << ",";
+            }
+            prim_trace << "]\n";
+        }
+        SCOPED_TRACE(prim_trace.str());
+
+        for (size_t i = 0; i < bounds.size(); i++) {
+            auto fc_name = (i + 1 == bounds.size()) ? "out" : ("fc_" + std::to_string(i));
+            const auto& fc_node = net_fused.get_primitive(fc_name)->get_node();
+            ASSERT_TRUE(fc_node.is_type<fully_connected>());
+            const auto& fused = fc_node.get_fused_primitives();
+            bool has_max = false;
+            bool has_min = false;
+            for (const auto& f : fused) {
+                if (f.is_type<eltwise>()) {
+                    const auto mode = f.typed_desc<eltwise>()->mode;
+                    has_max |= (mode == eltwise_mode::max);
+                    has_min |= (mode == eltwise_mode::min);
+                }
+                if (f.is_type<activation>()) {
+                    ASSERT_NE(f.typed_desc<activation>()->activation_function, activation_func::clamp);
+                }
+            }
+            ASSERT_TRUE(has_max);
+            ASSERT_TRUE(has_min);
+        }
+
+        const std::vector<int64_t> batch_sizes = dynamic_shape ? std::vector<int64_t>{4, 16} : std::vector<int64_t>{4};
+        for (int64_t M : batch_sizes) {
+            auto input_mem = get_mem(layout{ov::PartialShape{M, K}, data_types::f16, format::bfyx}, -2, 2);
+            net_ref.set_input_data("input", input_mem);
+            net_fused.set_input_data("input", input_mem);
+
+            auto out_ref = net_ref.execute();
+            auto out_fused = net_fused.execute();
+            auto val_ref = get_output_values_to_float(net_ref, out_ref.begin()->second);
+            auto val_fused = get_output_values_to_float(net_fused, out_fused.begin()->second);
+            ASSERT_EQ(val_ref.size(), val_fused.size());
+            for (size_t i = 0; i < val_ref.size(); i++) {
+                ASSERT_NEAR(val_ref[i], val_fused[i], 1e-2f);
+            }
+        }
+    }
+};
+
+TEST_P(fc_fp16_multi_clamp_binary_fusion, static_shape) {
+    run_test(false);
+}
+
+TEST_P(fc_fp16_multi_clamp_binary_fusion, dynamic_shape) {
+    run_test(true);
+}
+
+INSTANTIATE_TEST_SUITE_P(fusings_gpu, fc_fp16_multi_clamp_binary_fusion, ::testing::ValuesIn(std::vector<fully_connected_test_params>{
+    fully_connected_test_params{ CASE_FC_FP16_1, 0, 0 },
+}));
 #endif  // ENABLE_ONEDNN_FOR_GPU
