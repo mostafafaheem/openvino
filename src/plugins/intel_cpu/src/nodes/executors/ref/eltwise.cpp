@@ -326,8 +326,7 @@ void EltwiseRefExecutor<T, Enable>::execFloatingPoint(const jit_eltwise_call_arg
 
     // Generic execution
     std::shared_ptr<dnnl::impl::cpu::ref_eltwise_scalar_fwd_t> ref_eltwise_injector = nullptr;
-    if (this->m_opData.onednnAlgorithm != dnnl::algorithm::undef &&
-        this->m_opData.algo != Algorithm::EltwiseSoftRelu) {
+    if (this->m_opData.onednnAlgorithm != dnnl::algorithm::undef && this->m_opData.algo != Algorithm::EltwiseSoftRelu) {
         ref_eltwise_injector = std::make_shared<dnnl::impl::cpu::ref_eltwise_scalar_fwd_t>(
             static_cast<dnnl_alg_kind_t>(this->m_opData.onednnAlgorithm),
             static_cast<float>(this->m_opData.alpha),

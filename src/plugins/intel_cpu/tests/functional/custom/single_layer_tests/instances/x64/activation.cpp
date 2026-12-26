@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+#include "custom/single_layer_tests/classes/activation.hpp"
+
 #include <cmath>
 #include <limits>
 
-#include "custom/single_layer_tests/classes/activation.hpp"
+#include "common_test_utils/test_enums.hpp"
 #include "openvino/op/constant.hpp"
 #include "openvino/op/matmul.hpp"
 #include "openvino/op/parameter.hpp"
@@ -14,7 +16,6 @@
 #include "openvino/runtime/core.hpp"
 #include "utils/cpu_test_utils.hpp"
 #include "utils/filter_cpu_info.hpp"
-#include "common_test_utils/test_enums.hpp"
 
 using namespace CPUTestUtils;
 using namespace ov::test::utils;
@@ -187,7 +188,21 @@ INSTANTIATE_TEST_SUITE_P(smoke_ExpNan_CPU, ExpNanLayerCPUTest,
 class SoftPlusNegativeLayerCPUTest : public ActivationLayerCPUTest {
 protected:
     static constexpr float kTestValues[] = {
-        -80.0f, -50.0f, -20.0f, -17.0f, -16.6f, -16.3f, -16.0f, -15.0f, -12.0f, -10.0f, -5.0f, 0.0f, 5.0f, 20.0f, 100.0f,
+        -80.0f,
+        -50.0f,
+        -20.0f,
+        -17.0f,
+        -16.6f,
+        -16.3f,
+        -16.0f,
+        -15.0f,
+        -12.0f,
+        -10.0f,
+        -5.0f,
+        0.0f,
+        5.0f,
+        20.0f,
+        100.0f,
     };
 
     void generate_inputs(const std::vector<ov::Shape>& targetInputStaticShapes) override {
@@ -227,21 +242,35 @@ TEST_P(SoftPlusNegativeLayerCPUTest, CompareWithRefs) {
     CheckPluginRelatedResults(compiledModel, "Eltwise");
 }
 
-INSTANTIATE_TEST_SUITE_P(smoke_SoftPlusNegative_CPU, SoftPlusNegativeLayerCPUTest,
-    ::testing::Combine(
-        ::testing::ValuesIn(static_shapes_to_test_representation(basic3D())),
-        ::testing::Values(activationShapes()),
-        ::testing::Values(std::make_pair(SoftPlus, std::vector<float>{})),
-        ::testing::Values(ov::element::f32),
-        ::testing::Values(ov::element::f32),
-        ::testing::Values(ov::element::f32),
-        ::testing::ValuesIn(filterCPUSpecificParams(cpuParams3D())),
-        ::testing::Values(false)),
-    SoftPlusNegativeLayerCPUTest::getTestCaseName);
+INSTANTIATE_TEST_SUITE_P(smoke_SoftPlusNegative_CPU,
+                         SoftPlusNegativeLayerCPUTest,
+                         ::testing::Combine(::testing::ValuesIn(static_shapes_to_test_representation(basic3D())),
+                                            ::testing::Values(activationShapes()),
+                                            ::testing::Values(std::make_pair(SoftPlus, std::vector<float>{})),
+                                            ::testing::Values(ov::element::f32),
+                                            ::testing::Values(ov::element::f32),
+                                            ::testing::Values(ov::element::f32),
+                                            ::testing::ValuesIn(filterCPUSpecificParams(cpuParams3D())),
+                                            ::testing::Values(false)),
+                         SoftPlusNegativeLayerCPUTest::getTestCaseName);
 
 TEST(SoftPlusNegativePostOpCPUTest, MatMulFusedSoftPlusNegativeInputs) {
     static constexpr float kTestValues[] = {
-        -80.0f, -50.0f, -20.0f, -17.0f, -16.6f, -16.3f, -16.0f, -15.0f, -12.0f, -10.0f, -5.0f, 0.0f, 5.0f, 20.0f, 100.0f,
+        -80.0f,
+        -50.0f,
+        -20.0f,
+        -17.0f,
+        -16.6f,
+        -16.3f,
+        -16.0f,
+        -15.0f,
+        -12.0f,
+        -10.0f,
+        -5.0f,
+        0.0f,
+        5.0f,
+        20.0f,
+        100.0f,
     };
     const size_t n_vals = std::size(kTestValues);
     const size_t total = n_vals + 4;
@@ -271,8 +300,8 @@ TEST(SoftPlusNegativePostOpCPUTest, MatMulFusedSoftPlusNegativeInputs) {
         const auto it = rt_info.find("layerType");
         if (it != rt_info.end()) {
             const auto layer_type = it->second.as<std::string>();
-            EXPECT_NE(layer_type, "Eltwise")
-                << "Expected SoftPlus to fuse as a post-op into MatMul/FullyConnected, not run as a standalone Eltwise node";
+            EXPECT_NE(layer_type, "Eltwise") << "Expected SoftPlus to fuse as a post-op into MatMul/FullyConnected, "
+                                                "not run as a standalone Eltwise node";
             if (layer_type == "MatMul" || layer_type == "FullyConnected") {
                 saw_fused_producer = true;
             }
