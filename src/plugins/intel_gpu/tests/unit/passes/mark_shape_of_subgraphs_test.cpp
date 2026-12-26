@@ -162,7 +162,7 @@ TEST(mark_shape_of_subgraphs, parallel_shape_of_subgraphs_cascade) {
     auto data_1 = engine.allocate_memory({ ov::PartialShape{1, 4, 8, 16}, data_types::i32, format::bfyx });
     auto data_2 = engine.allocate_memory({ ov::PartialShape{1}, data_types::f16, format::bfyx });
     // StridedSlice requires 1D begin/end/strides
-    auto strides = engine.allocate_memory({ ov::PartialShape{1}, data_types::i32, format::bfyx });
+    auto strides = engine.allocate_memory({ov::PartialShape{1}, data_types::i32, format::bfyx});
 
     topology topology;
     topology.add(input_layout("input", input_layout_dynamic));
@@ -180,7 +180,13 @@ TEST(mark_shape_of_subgraphs, parallel_shape_of_subgraphs_cascade) {
                                input_info("data_1"),
                                input_info("scatter_update_0"),
                                input_info("scatter_update_1"),
-                               input_info("strides"), {}, {}, {}, {}, {}, {}));
+                               input_info("strides"),
+                               {},
+                               {},
+                               {},
+                               {},
+                               {},
+                               {}));
     topology.add(shape_of("shape_of_2", input_info("input"), data_types::i32));
     topology.add(gather("gather_2", input_info("shape_of_2"), input_info("data_0"), 0, 0, {}));
     topology.add(scatter_update("scatter_update_2", input_info("gather_2"), input_info("data_0"), input_info("data_0"), 0));
@@ -188,7 +194,13 @@ TEST(mark_shape_of_subgraphs, parallel_shape_of_subgraphs_cascade) {
                                input_info("data_1"),
                                input_info("strided_slice_1"),
                                input_info("scatter_update_2"),
-                               input_info("strides"), {}, {}, {}, {}, {}, {}));
+                               input_info("strides"),
+                               {},
+                               {},
+                               {},
+                               {},
+                               {},
+                               {}));
     topology.add(reshape("reshape", input_info("data_2"), input_info("strided_slice_2"), true, {}));
 
     topology.add(cldnn::select("select", input_info("data_0"), input_info("input"), input_info("reshape")));

@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#include "strided_slice_inst.h"
-#include "primitive_type_base.h"
-#include "json_object.h"
 #include <array>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "json_object.h"
+#include "primitive_type_base.h"
+#include "strided_slice_inst.h"
 #include "strided_slice_shape_inference.hpp"
 
 namespace cldnn {
@@ -76,10 +76,7 @@ std::vector<layout> strided_slice_inst::calc_output_layouts(strided_slice_node c
     std::array<std::optional<cldnn::mem_lock<uint8_t, mem_lock_type::read>>, 3> mem_locks;
     auto add_const_param = [&](size_t dep_idx, const std::vector<int64_t>& data, const ShapeType& shape) {
         if (!data.empty()) {
-            const_data.emplace(
-                dep_idx,
-                make_tensor({shape, data_types::i64, format::bfyx},
-                            const_cast<void*>(static_cast<const void*>(data.data()))));
+            const_data.emplace(dep_idx, make_tensor({shape, data_types::i64, format::bfyx}, const_cast<void*>(static_cast<const void*>(data.data()))));
         } else if (constant_mem.count(dep_idx) > 0) {
             auto mem = constant_mem.at(dep_idx);
             auto& lock = mem_locks[dep_idx - 1].emplace(mem, impl_param.get_stream());
@@ -118,9 +115,9 @@ std::vector<layout> strided_slice_inst::calc_output_layouts(strided_slice_node c
             if (output_len >= num_of_shrink_axis_bit) {
                 output_len -= num_of_shrink_axis_bit;
             }
-            return { layout{ov::PartialShape::dynamic(output_len), input0_layout.data_type, format::get_default_format(output_len)} };
+            return {layout{ov::PartialShape::dynamic(output_len), input0_layout.data_type, format::get_default_format(output_len)}};
         }
-        return { layout{output_shapes[0], input0_layout.data_type, input0_layout.format} };
+        return {layout{output_shapes[0], input0_layout.data_type, input0_layout.format}};
     }
 
     auto output_format = format::get_default_format(output_shapes[0].size());

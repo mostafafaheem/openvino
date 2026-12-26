@@ -2,27 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#include "test_utils.h"
-
+#include <intel_gpu/primitives/activation.hpp>
 #include <intel_gpu/primitives/data.hpp>
+#include <intel_gpu/primitives/eltwise.hpp>
+#include <intel_gpu/primitives/gemm.hpp>
+#include <intel_gpu/primitives/input_layout.hpp>
+#include <intel_gpu/primitives/permute.hpp>
+#include <intel_gpu/primitives/reduce.hpp>
 #include <intel_gpu/primitives/reshape.hpp>
 #include <intel_gpu/primitives/shape_of.hpp>
-#include <intel_gpu/primitives/reduce.hpp>
-#include <intel_gpu/primitives/input_layout.hpp>
-#include <intel_gpu/primitives/eltwise.hpp>
-#include <intel_gpu/primitives/permute.hpp>
-#include <intel_gpu/primitives/activation.hpp>
-#include <intel_gpu/primitives/gemm.hpp>
-
-#include "reshape_inst.h"
-#include "program_wrapper.h"
 
 #include "openvino/op/constant.hpp"
 #include "openvino/op/gather.hpp"
 #include "openvino/op/parameter.hpp"
 #include "openvino/op/squeeze.hpp"
 #include "openvino/runtime/core.hpp"
-
+#include "program_wrapper.h"
+#include "reshape_inst.h"
+#include "test_utils.h"
 
 using namespace cldnn;
 using namespace ::tests;
@@ -2103,24 +2100,21 @@ TEST(reshape_gpu_squeeze_zero_dim, static_and_dynamic_zero_token_batches) {
     }
 
     const auto device_name = get_engine_gpu_device_name();
-    auto run_squeeze = [&](const ov::PartialShape& param_shape,
-                           const std::vector<int64_t>& axes,
-                           const ov::Shape& runtime_shape,
-                           const ov::Shape& expected_shape) {
-        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::i32, param_shape);
-        auto axes_const = ov::op::v0::Constant::create(ov::element::i64, {axes.size()}, axes);
-        auto squeeze = std::make_shared<ov::op::v0::Squeeze>(input, axes_const);
-        auto model = std::make_shared<ov::Model>(ov::OutputVector{squeeze}, ov::ParameterVector{input});
+    auto run_squeeze =
+        [&](const ov::PartialShape& param_shape, const std::vector<int64_t>& axes, const ov::Shape& runtime_shape, const ov::Shape& expected_shape) {
+            auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::i32, param_shape);
+            auto axes_const = ov::op::v0::Constant::create(ov::element::i64, {axes.size()}, axes);
+            auto squeeze = std::make_shared<ov::op::v0::Squeeze>(input, axes_const);
+            auto model = std::make_shared<ov::Model>(ov::OutputVector{squeeze}, ov::ParameterVector{input});
 
-        auto compiled = core.compile_model(model, device_name);
-        auto req = compiled.create_infer_request();
-        ov::Tensor in_tensor(ov::element::i32, runtime_shape);
-        req.set_input_tensor(in_tensor);
-        req.infer();
-        auto out_tensor = req.get_output_tensor();
-        EXPECT_EQ(out_tensor.get_shape(), expected_shape)
-            << "param_shape=" << param_shape << " runtime_shape=" << runtime_shape;
-    };
+            auto compiled = core.compile_model(model, device_name);
+            auto req = compiled.create_infer_request();
+            ov::Tensor in_tensor(ov::element::i32, runtime_shape);
+            req.set_input_tensor(in_tensor);
+            req.infer();
+            auto out_tensor = req.get_output_tensor();
+            EXPECT_EQ(out_tensor.get_shape(), expected_shape) << "param_shape=" << param_shape << " runtime_shape=" << runtime_shape;
+        };
 
     // Static zero-dimension shapes
     run_squeeze({1, 1, 1, 0}, {0, 1}, {1, 1, 1, 0}, {1, 0});
@@ -2144,7 +2138,6 @@ TEST(reshape_gpu_squeeze_zero_dim, static_and_dynamic_zero_token_batches) {
         req.set_input_tensor(0, table_t);
         req.set_input_tensor(1, idx_t);
         req.infer();
-        EXPECT_EQ(req.get_output_tensor().get_shape(), (ov::Shape{1, 0, 16}))
-            << "idx_pshape=" << idx_pshape;
+        EXPECT_EQ(req.get_output_tensor().get_shape(), (ov::Shape{1, 0, 16})) << "idx_pshape=" << idx_pshape;
     }
 }

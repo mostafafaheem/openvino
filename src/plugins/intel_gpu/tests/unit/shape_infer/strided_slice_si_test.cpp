@@ -168,28 +168,24 @@ TEST(strided_slice_runtime_end_si_test, preserves_static_dims_on_non_sliced_axes
                         const std::vector<int64_t>& end_mask,
                         const ov::PartialShape& expected_pshape) {
         const auto in_layout = layout{in_pshape, data_types::f16, format::bfyx};
-        const auto idx_layout = layout{ov::PartialShape{static_cast<ov::Dimension::value_type>(begin_data.size())},
-                                       data_types::i64,
-                                       format::bfyx};
+        const auto idx_layout = layout{ov::PartialShape{static_cast<ov::Dimension::value_type>(begin_data.size())}, data_types::i64, format::bfyx};
 
         auto input_prim = std::make_shared<input_layout>("input", in_layout);
         auto begin_prim = std::make_shared<input_layout>("begin", idx_layout);
         auto end_prim = std::make_shared<input_layout>("end", idx_layout);
         auto strides_prim = std::make_shared<input_layout>("strides", idx_layout);
-        auto ss_prim = std::make_shared<strided_slice>("output",
-                                                       std::vector<input_info>{input_info("input"),
-                                                                               input_info("begin"),
-                                                                               input_info("end"),
-                                                                               input_info("strides")},
-                                                       begin_data,
-                                                       std::vector<int64_t>{},  // runtime end
-                                                       strides_data,
-                                                       begin_mask,
-                                                       end_mask,
-                                                       std::vector<int64_t>{},
-                                                       std::vector<int64_t>{},
-                                                       std::vector<int64_t>{},
-                                                       ov::Shape{});
+        auto ss_prim =
+            std::make_shared<strided_slice>("output",
+                                            std::vector<input_info>{input_info("input"), input_info("begin"), input_info("end"), input_info("strides")},
+                                            begin_data,
+                                            std::vector<int64_t>{},  // runtime end
+                                            strides_data,
+                                            begin_mask,
+                                            end_mask,
+                                            std::vector<int64_t>{},
+                                            std::vector<int64_t>{},
+                                            std::vector<int64_t>{},
+                                            ov::Shape{});
 
         cldnn::program prog(engine);
         auto& input_node = prog.get_or_create(input_prim);
