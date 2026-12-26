@@ -1380,10 +1380,9 @@ std::vector<cldnn::event::ptr> SyncInferRequest::prepare_output(size_t output_id
             const bool overlap_unsupported = is_igpu && !can_use_caller_output_memory(user_tensor, user_tensor_wrapper.actual_size);
             // Import a caller USM-host pointer as a shared remote tensor so the graph writes into it directly.
             // Non-contiguous views stay on the copy path, so stride handling lives in one place.
-            const bool can_share_user_usm_host =
-                is_igpu && !convert_needed && !overlap_unsupported && user_tensor->is_continuous() &&
-                engine.detect_usm_allocation_type(user_tensor->data()) == cldnn::allocation_type::usm_host &&
-                can_use_usm_host(engine, total_output_bytes);
+            const bool can_share_user_usm_host = is_igpu && !convert_needed && !overlap_unsupported && user_tensor->is_continuous() &&
+                                                 engine.detect_usm_allocation_type(user_tensor->data()) == cldnn::allocation_type::usm_host &&
+                                                 can_use_usm_host(engine, total_output_bytes);
             if (can_share_user_usm_host) {
                 // Bind the caller's full recorded capacity: wait() may have shrunk the tensor's logical shape.
                 const ov::Shape capacity_shape{user_tensor_wrapper.actual_size * 8 / device_tensor_et.bitwidth()};

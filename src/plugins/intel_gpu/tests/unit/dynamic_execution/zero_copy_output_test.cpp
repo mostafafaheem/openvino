@@ -676,8 +676,7 @@ protected:
     }
 
     static std::shared_ptr<ov::Model> make_dynamic_relu_transpose_model(size_t d2) {
-        auto param = std::make_shared<ov::op::v0::Parameter>(
-            ov::element::f32, ov::PartialShape{-1, -1, static_cast<int64_t>(d2)});
+        auto param = std::make_shared<ov::op::v0::Parameter>(ov::element::f32, ov::PartialShape{-1, -1, static_cast<int64_t>(d2)});
         auto relu = std::make_shared<ov::op::v0::Relu>(param);
         auto order = ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {0, 2, 1});
         auto transpose = std::make_shared<ov::op::v1::Transpose>(relu, order);
@@ -807,8 +806,7 @@ TEST_F(ZeroCopyDynamicOutputRebindTest, usm_host_to_plain_host_canary_and_runtim
 
     ov::Core core;
     auto context = core.get_default_context(get_engine_gpu_device_name()).as<ov::intel_gpu::ocl::ClContext>();
-    auto compiled =
-        core.compile_model(make_dynamic_relu_transpose_model(d2), context, ov::hint::inference_precision(ov::element::f32));
+    auto compiled = core.compile_model(make_dynamic_relu_transpose_model(d2), context, ov::hint::inference_precision(ov::element::f32));
     auto request = compiled.create_infer_request();
 
     // Allocate 2x space in USM host so the second half acts as canary guard bytes
