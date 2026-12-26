@@ -626,9 +626,8 @@ static void use_zero_point_after_scale(fully_connected_node& fc_node, program& p
     if (weights_pshape.rank().is_dynamic()) {
         return;
     }
-    const size_t weights_batches = (weights_rank == 3 && weights_pshape.size() > 0 && weights_pshape[0].is_static())
-                                       ? static_cast<size_t>(weights_pshape[0].get_length())
-                                       : 1;
+    const size_t weights_batches =
+        (weights_rank == 3 && weights_pshape.size() > 0 && weights_pshape[0].is_static()) ? static_cast<size_t>(weights_pshape[0].get_length()) : 1;
     const auto target_fmt = (weights_rank == 3) ? format::byfx : format::fbyx;
     const auto& param_shape = scale_layout.get_partial_shape();
     if (param_shape.size() < weights_rank || !one_of(scale_layout.format, {format::bfyx, target_fmt})) {

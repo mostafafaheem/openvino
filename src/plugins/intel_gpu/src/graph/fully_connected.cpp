@@ -161,8 +161,7 @@ layout fully_connected_inst::calc_output_layout(fully_connected_node const& node
 
     if (weights_pshape.size() != 2) {
         // Detect 3D weights being passed to oneDNN
-        if (supports_immad && desc->weights_rank == 3 && one_of(weights_pshape.size(), {size_t{3}, size_t{4}}) &&
-            weights_pshape[0].get_length() > 1 &&
+        if (supports_immad && desc->weights_rank == 3 && one_of(weights_pshape.size(), {size_t{3}, size_t{4}}) && weights_pshape[0].get_length() > 1 &&
             weights_pshape[desc->weights_transposed ? 2 : 1].get_length() == feature) {
             return calc_output_layouts<ov::PartialShape>(node, impl_param)[0];
         }
@@ -243,18 +242,16 @@ std::vector<layout> fully_connected_inst::calc_output_layouts(fully_connected_no
         // In legacy static shape inference, shapes with rank < 4 are padded with trailing 1s to bfyx rank 4.
         // Trim those trailing 1s back to logical ranks before running MatMul shape inference.
         auto trim_trailing_ones = [](ShapeType& shape, size_t target_rank) {
-            if (shape.size() > target_rank &&
-                std::all_of(shape.begin() + target_rank, shape.end(), [](const auto& d) { return d == 1; })) {
+            if (shape.size() > target_rank && std::all_of(shape.begin() + target_rank, shape.end(), [](const auto& d) {
+                    return d == 1;
+                })) {
                 shape.resize(target_rank);
             }
         };
         trim_trailing_ones(input_shape, desc->input_size);
         trim_trailing_ones(weights_shape, desc->weights_rank);
     }
-    std::vector<ShapeType> input_shapes = {
-        input_shape,
-        weights_shape
-    };
+    std::vector<ShapeType> input_shapes = {input_shape, weights_shape};
 
     std::vector<ShapeType> output_shapes = ov::op::v0::shape_infer(&matmul_op, input_shapes);
     bool has_swiglu = false;

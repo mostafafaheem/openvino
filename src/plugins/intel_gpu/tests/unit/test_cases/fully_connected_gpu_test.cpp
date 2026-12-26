@@ -11494,14 +11494,12 @@ TEST(fully_connected_compressed_f16_zp_fusion, legacy_3d_b1_uses_byfx_static_sbz
     auto input_data = rg.generate_random_1d<ov::float16>(m * ifm_num, -1.0f, 1.0f, 64);
 
     for (size_t input_size : {size_t{3}, size_t{4}}) {
-        const ov::PartialShape in_shape =
-            input_size == 3 ? ov::PartialShape{1, m, ifm_num, 1} : ov::PartialShape{1, 1, m, ifm_num};
+        const ov::PartialShape in_shape = input_size == 3 ? ov::PartialShape{1, m, ifm_num, 1} : ov::PartialShape{1, 1, m, ifm_num};
         auto input_mem = engine.allocate_memory({in_shape, data_types::f16, format::bfyx});
         set_values(input_mem, input_data);
 
         for (bool groups_major : {false, true}) {
-            const ov::PartialShape param_shape =
-                groups_major ? ov::PartialShape{1, group_num, ofm_num, 1} : ov::PartialShape{1, ofm_num, group_num, 1};
+            const ov::PartialShape param_shape = groups_major ? ov::PartialShape{1, group_num, ofm_num, 1} : ov::PartialShape{1, ofm_num, group_num, 1};
             auto scale_mem = engine.allocate_memory({param_shape, data_types::f16, format::bfyx});
             auto zp_mem = engine.allocate_memory({param_shape, data_types::f16, format::bfyx});
             set_values(scale_mem, scale_data);
@@ -11512,18 +11510,7 @@ TEST(fully_connected_compressed_f16_zp_fusion, legacy_3d_b1_uses_byfx_static_sbz
                               data("weights", weights_mem),
                               data("scale", scale_mem),
                               data("zp", zp_mem),
-                              fully_connected("fc",
-                                              input_info("input"),
-                                              "weights",
-                                              "",
-                                              "scale",
-                                              "zp",
-                                              data_types::f16,
-                                              input_size,
-                                              3,
-                                              true,
-                                              n_major,
-                                              n_major));
+                              fully_connected("fc", input_info("input"), "weights", "", "scale", "zp", data_types::f16, input_size, 3, true, n_major, n_major));
 
             auto config = get_test_default_config(engine);
             config.set_property(ov::intel_gpu::allow_new_shape_infer(false));
@@ -11540,12 +11527,9 @@ TEST(fully_connected_compressed_f16_zp_fusion, legacy_3d_b1_uses_byfx_static_sbz
 
             const auto expected_fmt = groups_major ? format::bfyx : format::byfx;
             const auto& fc_node = network.get_program()->get_node("fc");
-            ASSERT_EQ(fc_node.get_dependency(2).get_output_layout().format, expected_fmt)
-                << "input_size=" << input_size << " groups_major=" << groups_major;
-            ASSERT_TRUE(fc_node.get_dependency(3).is_type<data>())
-                << "input_size=" << input_size << " groups_major=" << groups_major;
-            ASSERT_EQ(fc_node.get_dependency(3).get_output_layout().format, expected_fmt)
-                << "input_size=" << input_size << " groups_major=" << groups_major;
+            ASSERT_EQ(fc_node.get_dependency(2).get_output_layout().format, expected_fmt) << "input_size=" << input_size << " groups_major=" << groups_major;
+            ASSERT_TRUE(fc_node.get_dependency(3).is_type<data>()) << "input_size=" << input_size << " groups_major=" << groups_major;
+            ASSERT_EQ(fc_node.get_dependency(3).get_output_layout().format, expected_fmt) << "input_size=" << input_size << " groups_major=" << groups_major;
 
             cldnn::mem_lock<ov::float16> output_ptr(outputs.at("fc").get_memory(), get_test_stream());
             ASSERT_EQ(output_ptr.size(), static_cast<size_t>(m * ofm_num));
@@ -11558,8 +11542,8 @@ TEST(fully_connected_compressed_f16_zp_fusion, legacy_3d_b1_uses_byfx_static_sbz
                     for (long int i = 0; i < ifm_num; ++i) {
                         const size_t w_idx = static_cast<size_t>(o * ifm_num + i);
                         const float w = static_cast<float>((weights_data[w_idx / 2] >> ((w_idx % 2) * 4)) & 0xF);
-                        const size_t g = groups_major ? static_cast<size_t>((i / group_size) * ofm_num + o)
-                                                      : static_cast<size_t>(o * group_num + i / group_size);
+                        const size_t g =
+                            groups_major ? static_cast<size_t>((i / group_size) * ofm_num + o) : static_cast<size_t>(o * group_num + i / group_size);
                         const float s = static_cast<float>(scale_data[g]);
                         const float z = static_cast<float>(zp_data[g]);
                         const float a = static_cast<float>(input_data[b * ifm_num + i]);
@@ -11587,10 +11571,10 @@ struct quantized_matmul_params {
     std::string name;
     ov::element::Type wei_type;
     quantized_matmul_zp_mode zp_mode;
-    size_t batch;     // 1 for 2D weights [N, K], >1 for 3D weights [B, N, K]
-    size_t m;         // activation rows
-    size_t n;         // weight rows (output cols)
-    size_t k;         // inner dim
+    size_t batch;  // 1 for 2D weights [N, K], >1 for 3D weights [B, N, K]
+    size_t m;      // activation rows
+    size_t n;      // weight rows (output cols)
+    size_t k;      // inner dim
     size_t group_size;
     bool act_4d;      // true: [1, B, M, K], false: [B, M, K] (or [M, K] when batch==1)
     bool is_dynamic;  // dynamic M dimension
@@ -11694,16 +11678,13 @@ TEST_P(quantized_matmul_gpu, compile_and_compare) {
     ov::PartialShape a_param_shape;
     if (p.act_4d) {
         a_static_shape = {1, p.batch, p.m, p.k};
-        a_param_shape = p.is_dynamic ? ov::PartialShape{1, static_cast<int64_t>(p.batch), -1, static_cast<int64_t>(p.k)}
-                                     : ov::PartialShape(a_static_shape);
+        a_param_shape = p.is_dynamic ? ov::PartialShape{1, static_cast<int64_t>(p.batch), -1, static_cast<int64_t>(p.k)} : ov::PartialShape(a_static_shape);
     } else if (is_3d_weights) {
         a_static_shape = {p.batch, p.m, p.k};
-        a_param_shape = p.is_dynamic ? ov::PartialShape{static_cast<int64_t>(p.batch), -1, static_cast<int64_t>(p.k)}
-                                     : ov::PartialShape(a_static_shape);
+        a_param_shape = p.is_dynamic ? ov::PartialShape{static_cast<int64_t>(p.batch), -1, static_cast<int64_t>(p.k)} : ov::PartialShape(a_static_shape);
     } else {
         a_static_shape = {p.m, p.k};
-        a_param_shape = p.is_dynamic ? ov::PartialShape{-1, static_cast<int64_t>(p.k)}
-                                     : ov::PartialShape(a_static_shape);
+        a_param_shape = p.is_dynamic ? ov::PartialShape{-1, static_cast<int64_t>(p.k)} : ov::PartialShape(a_static_shape);
     }
 
     auto param_a = std::make_shared<ov::op::v0::Parameter>(ov::element::f32, a_param_shape);
@@ -11763,7 +11744,16 @@ INSTANTIATE_TEST_SUITE_P(
         quantized_matmul_params{"u4_3d_f16zp_b4_m8_n128_k256_4d_static", ov::element::u4, quantized_matmul_zp_mode::f16_frac, 4, 8, 128, 256, 32, true, false},
         quantized_matmul_params{"u4_3d_f16zp_b4_m8_n128_k256_4d_dynamic", ov::element::u4, quantized_matmul_zp_mode::f16_frac, 4, 8, 128, 256, 32, true, true},
         quantized_matmul_params{"u4_3d_f16zp_b4_m8_n128_k256_3d_static", ov::element::u4, quantized_matmul_zp_mode::f16_frac, 4, 8, 128, 256, 32, false, false},
-        quantized_matmul_params{"u4_3d_f16zp_int_b4_m8_n128_k256_4d_static", ov::element::u4, quantized_matmul_zp_mode::f16_int, 4, 8, 128, 256, 32, true, false},
+        quantized_matmul_params{"u4_3d_f16zp_int_b4_m8_n128_k256_4d_static",
+                                ov::element::u4,
+                                quantized_matmul_zp_mode::f16_int,
+                                4,
+                                8,
+                                128,
+                                256,
+                                32,
+                                true,
+                                false},
         quantized_matmul_params{"u4_3d_u4zp_b4_m8_n128_k256_4d_static", ov::element::u4, quantized_matmul_zp_mode::u4_int, 4, 8, 128, 256, 32, true, false},
         quantized_matmul_params{"u4_3d_u4zp_b4_m8_n128_k256_4d_dynamic", ov::element::u4, quantized_matmul_zp_mode::u4_int, 4, 8, 128, 256, 32, true, true},
         quantized_matmul_params{"i4_3d_sym_b4_m8_n128_k256_4d_static", ov::element::i4, quantized_matmul_zp_mode::none, 4, 8, 128, 256, 32, true, false},
