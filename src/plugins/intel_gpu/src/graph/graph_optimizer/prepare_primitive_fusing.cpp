@@ -42,6 +42,7 @@
 #include "proposal_inst.h"
 #include "quantize_inst.h"
 #include "reduce_inst.h"
+#include "registry/registry.hpp"
 #include "resample_inst.h"
 #include "reshape_inst.h"
 #include "reverse_sequence_inst.h"
@@ -57,7 +58,6 @@
 #include "space_to_depth_inst.h"
 #include "strided_slice_inst.h"
 #include "swiglu_inst.h"
-#include "registry/registry.hpp"
 #ifdef ENABLE_ONEDNN_FOR_GPU
 #include <impls/onednn/utils.hpp>
 #endif
@@ -670,14 +670,11 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
             }
             auto& act = n->as<activation>();
             const auto act_prim = act.get_primitive();
-            if (act_prim->activation_function != activation_func::clamp ||
-                act_prim->additional_params_input.is_valid() ||
-                act.get_dependencies().empty()) {
+            if (act_prim->activation_function != activation_func::clamp || act_prim->additional_params_input.is_valid() || act.get_dependencies().empty()) {
                 continue;
             }
             auto& dep = act.get_dependency(0);
-            if (!dep.is_type<fully_connected>() ||
-                lo.get_preferred_impl_type(dep, format::any) != impl_types::onednn) {
+            if (!dep.is_type<fully_connected>() || lo.get_preferred_impl_type(dep, format::any) != impl_types::onednn) {
                 continue;
             }
             uint32_t lo_bits = 0;
@@ -1220,12 +1217,9 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
             }
 
 #ifdef ENABLE_ONEDNN_FOR_GPU
-            if (use_binary_clamp_for_onednn_fc &&
-                activation_func == cldnn::activation_func::clamp &&
-                !activation_node.get_primitive()->additional_params_input.is_valid() &&
-                !activation_node.has_fused_primitives() &&
-                !activation_node.get_users().empty() &&
-                input.is_type<fully_connected>() &&
+            if (use_binary_clamp_for_onednn_fc && activation_func == cldnn::activation_func::clamp &&
+                !activation_node.get_primitive()->additional_params_input.is_valid() && !activation_node.has_fused_primitives() &&
+                !activation_node.get_users().empty() && input.is_type<fully_connected>() &&
                 lo.get_preferred_impl_type(input, format::any) == impl_types::onednn) {
                 const auto act_prim = activation_node.get_primitive();
                 const float lo_val = act_prim->additional_params.a;
@@ -1235,15 +1229,10 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
                 const auto fc_input_size = input.as<fully_connected>().get_primitive()->input_size;
                 const bool need_lo = !std::isinf(lo_val) || lo_val > 0.0F;
                 const bool need_hi = !std::isinf(hi_val) || hi_val < 0.0F;
-                const bool rank_matches = !p.is_new_shape_infer() ||
-                                          (in_layout.get_partial_shape().rank().is_static() &&
-                                           in_layout.get_partial_shape().size() == fc_input_size);
-                if (data_type_traits::is_floating_point(in_layout.data_type) &&
-                    act_layout.data_type == in_layout.data_type &&
-                    !std::isnan(lo_val) && !std::isnan(hi_val) && lo_val <= hi_val &&
-                    (need_lo || need_hi) &&
-                    fc_input_size >= 2 && fc_input_size <= 6 &&
-                    rank_matches) {
+                const bool rank_matches =
+                    !p.is_new_shape_infer() || (in_layout.get_partial_shape().rank().is_static() && in_layout.get_partial_shape().size() == fc_input_size);
+                if (data_type_traits::is_floating_point(in_layout.data_type) && act_layout.data_type == in_layout.data_type && !std::isnan(lo_val) &&
+                    !std::isnan(hi_val) && lo_val <= hi_val && (need_lo || need_hi) && fc_input_size >= 2 && fc_input_size <= 6 && rank_matches) {
                     const auto act_id = activation_node.id();
                     const layout bound_layout(ov::PartialShape(std::vector<ov::Dimension>(fc_input_size, 1)),
                                               data_types::f32,
@@ -1263,13 +1252,8 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
                         return data_node;
                     };
 
-                    auto make_bound_eltw = [&](const std::string& suffix,
-                                               program_node& lhs,
-                                               program_node& rhs,
-                                               eltwise_mode mode) -> program_node& {
-                        auto eltw_prim = std::make_shared<eltwise>(act_id + suffix,
-                                                                   std::vector<input_info>{input_info(lhs.id()), input_info(rhs.id())},
-                                                                   mode);
+                    auto make_bound_eltw = [&](const std::string& suffix, program_node& lhs, program_node& rhs, eltwise_mode mode) -> program_node& {
+                        auto eltw_prim = std::make_shared<eltwise>(act_id + suffix, std::vector<input_info>{input_info(lhs.id()), input_info(rhs.id())}, mode);
                         eltw_prim->output_data_types = {act_layout.data_type};
                         eltw_prim->origin_op_name = act_prim->origin_op_name;
                         eltw_prim->origin_op_type_name = act_prim->origin_op_type_name;

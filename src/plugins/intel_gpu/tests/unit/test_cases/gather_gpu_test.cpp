@@ -2748,20 +2748,17 @@ TEST(gather_gpu, sub_byte_uncompressed_to_f16) {
     // Row 0: u4 {1, 2, 13, 15, 0, 7, 8, 9} -> bytes {0x21, 0xFD, 0x70, 0x98}
     // Row 1: u4 {15, 0, 5, 10, 3, 12, 6, 11} -> bytes {0x0F, 0xA5, 0xC3, 0xB6}
     auto u4_mem = engine.allocate_memory({{2, 2, 4}, data_types::u4, format::bfyx});
-    set_values<uint8_t>(u4_mem, {0x21, 0xFD, 0x70, 0x98,
-                                 0x0F, 0xA5, 0xC3, 0xB6});
+    set_values<uint8_t>(u4_mem, {0x21, 0xFD, 0x70, 0x98, 0x0F, 0xA5, 0xC3, 0xB6});
 
     // Row 0: i4 {1, -2, -8, 7, 0, -1, 3, -4} -> nibbles {1, E, 8, 7, 0, F, 3, C} -> bytes {0xE1, 0x78, 0xF0, 0xC3}
     // Row 1: i4 {-5, 6, -3, 4, 2, -6, -7, 5} -> nibbles {B, 6, D, 4, 2, A, 9, 5} -> bytes {0x6B, 0x4D, 0xA2, 0x59}
     auto i4_mem = engine.allocate_memory({{2, 2, 4}, data_types::i4, format::bfyx});
-    set_values<uint8_t>(i4_mem, {0xE1, 0x78, 0xF0, 0xC3,
-                                 0x6B, 0x4D, 0xA2, 0x59});
+    set_values<uint8_t>(i4_mem, {0xE1, 0x78, 0xF0, 0xC3, 0x6B, 0x4D, 0xA2, 0x59});
 
     // Row 0: u2 {1, 2, 3, 0, 1, 2, 3, 0} -> bytes {0x39, 0x39}
     // Row 1: u2 {3, 2, 1, 0, 3, 2, 1, 0} -> bytes {0x1B, 0x1B}
     auto u2_mem = engine.allocate_memory({{2, 2, 4}, data_types::u2, format::bfyx});
-    set_values<uint8_t>(u2_mem, {0x39, 0x39,
-                                 0x1B, 0x1B});
+    set_values<uint8_t>(u2_mem, {0x39, 0x39, 0x1B, 0x1B});
 
     auto idx_mem = engine.allocate_memory({{2}, data_types::i32, format::bfyx});
     set_values(idx_mem, {1, 0});

@@ -1633,9 +1633,8 @@ public:
             {-0.25f, 1.5f},
         };
 
-        auto in_layout = dynamic_shape
-                             ? layout{ov::PartialShape{ov::Dimension::dynamic(), K}, data_types::f16, format::bfyx}
-                             : layout{ov::PartialShape{4, K}, data_types::f16, format::bfyx};
+        auto in_layout = dynamic_shape ? layout{ov::PartialShape{ov::Dimension::dynamic(), K}, data_types::f16, format::bfyx}
+                                       : layout{ov::PartialShape{4, K}, data_types::f16, format::bfyx};
         auto w_layout = layout{ov::PartialShape{N, K}, data_types::f16, format::bfyx};
 
         topology topo_fused;
@@ -1729,7 +1728,9 @@ TEST_P(fc_fp16_multi_clamp_binary_fusion, dynamic_shape) {
     run_test(true);
 }
 
-INSTANTIATE_TEST_SUITE_P(fusings_gpu, fc_fp16_multi_clamp_binary_fusion, ::testing::ValuesIn(std::vector<fully_connected_test_params>{
-    fully_connected_test_params{ CASE_FC_FP16_1, 0, 0 },
-}));
+INSTANTIATE_TEST_SUITE_P(fusings_gpu,
+                         fc_fp16_multi_clamp_binary_fusion,
+                         ::testing::ValuesIn(std::vector<fully_connected_test_params>{
+                             fully_connected_test_params{CASE_FC_FP16_1, 0, 0},
+                         }));
 #endif  // ENABLE_ONEDNN_FOR_GPU

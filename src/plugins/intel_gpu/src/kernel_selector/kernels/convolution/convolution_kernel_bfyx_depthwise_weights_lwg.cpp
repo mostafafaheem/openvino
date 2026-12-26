@@ -61,8 +61,8 @@ ConvolutionKernelBase::DispatchData ConvolutionKernel_bfyx_depthwise_weights_lwg
             lws_f--;
         }
 
-        dispatchData.gws = { x_groups * 16, out.Feature().v, out.Batch().v };
-        dispatchData.lws = { 16, lws_f, 1 };
+        dispatchData.gws = {x_groups * 16, out.Feature().v, out.Batch().v};
+        dispatchData.lws = {16, lws_f, 1};
     }
 
     return dispatchData;
@@ -77,8 +77,7 @@ JitConstants ConvolutionKernel_bfyx_depthwise_weights_lwg::GetJitConstants(const
     auto mem_consts = ConvolutionKernelBase::GetJitConstants(params, dispatchData);
     mem_consts.AddConstant(MakeJitConstant("ELEMS_PER_WI", 8));
 
-    if (params.padding_begin.x != 0 || params.padding_begin.y != 0 ||
-        params.padding_end.x != 0 || params.padding_end.y != 0) {
+    if (params.padding_begin.x != 0 || params.padding_begin.y != 0 || params.padding_end.x != 0 || params.padding_end.y != 0) {
         mem_consts.AddConstant(MakeJitConstant("BOUNDARY_CHECK", 1));
     }
 

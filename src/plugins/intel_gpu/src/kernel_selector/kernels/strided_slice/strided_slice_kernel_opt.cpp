@@ -53,7 +53,9 @@ size_t GetVecSize(const strided_slice_params& params) {
 }
 
 bool is_all_zero(const std::vector<uint8_t>& mask) {
-    return std::all_of(mask.begin(), mask.end(), [](uint8_t v) { return v == 0; });
+    return std::all_of(mask.begin(), mask.end(), [](uint8_t v) {
+        return v == 0;
+    });
 }
 
 bool is_plain_layout(DataLayout layout) {
@@ -149,9 +151,7 @@ CommonDispatchData StridedSliceKernelOpt::SetDefault(const strided_slice_params&
         lws_y--;
     }
 
-    dispatchData.gws = {x_groups * kSubgroupWidth,
-                        y_total,
-                        out.Batch().v * out.Feature().v};
+    dispatchData.gws = {x_groups * kSubgroupWidth, y_total, out.Batch().v * out.Feature().v};
     dispatchData.lws = {kSubgroupWidth, lws_y, 1};
     return dispatchData;
 }

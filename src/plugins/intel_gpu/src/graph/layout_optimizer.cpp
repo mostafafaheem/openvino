@@ -1237,8 +1237,7 @@ static bool is_dynamic_1d_depthwise_bfyx(const convolution_node& node) {
     if (in_ps.size() != 4 || out_ps.size() != 4 || in_ps[2] != 1) {
         return false;
     }
-    if ((input_layout.data_type != data_types::f16 && input_layout.data_type != data_types::f32) ||
-        input_layout.data_type != output_layout.data_type) {
+    if ((input_layout.data_type != data_types::f16 && input_layout.data_type != data_types::f32) || input_layout.data_type != output_layout.data_type) {
         return false;
     }
     const auto weights_layout = node.weights().get_output_layout(false);
@@ -1249,8 +1248,7 @@ static bool is_dynamic_1d_depthwise_bfyx(const convolution_node& node) {
     if (!wei_ps.is_static() || wei_ps.size() != 5) {
         return false;
     }
-    return wei_ps[0].get_length() == static_cast<int64_t>(prim->groups) &&
-           wei_ps[1].get_length() == 1 && wei_ps[2].get_length() == 1 &&
+    return wei_ps[0].get_length() == static_cast<int64_t>(prim->groups) && wei_ps[1].get_length() == 1 && wei_ps[2].get_length() == 1 &&
            wei_ps[3].get_length() <= 5 && wei_ps[4].get_length() <= 5;
 }
 

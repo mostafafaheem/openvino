@@ -88,16 +88,12 @@ struct ConvolutionImplementationManager : public ImplementationManager {
 
         // Prefer the native OCL bfyx_depthwise_weights_lwg kernel for dynamic 1D depthwise convs
         // in plain bfyx, avoiding blocked fsv16 reorders around small depthwise filters.
-        if (conv_node.is_dynamic() && in_fmt == format::bfyx && out_fmt == format::bfyx &&
-            prim->groups > 1 && prim->grouped_weights_shape && !prim->deformable_mode &&
-            in_layout.get_partial_shape().size() == 4 && in_layout.get_partial_shape()[2] == 1 &&
-            one_of(in_dt, {data_types::f16, data_types::f32}) && in_dt == out_dt && in_dt == wei_dt &&
-            conv_node.get_fused_primitives().empty()) {
+        if (conv_node.is_dynamic() && in_fmt == format::bfyx && out_fmt == format::bfyx && prim->groups > 1 && prim->grouped_weights_shape &&
+            !prim->deformable_mode && in_layout.get_partial_shape().size() == 4 && in_layout.get_partial_shape()[2] == 1 &&
+            one_of(in_dt, {data_types::f16, data_types::f32}) && in_dt == out_dt && in_dt == wei_dt && conv_node.get_fused_primitives().empty()) {
             const auto& wei_ps = wei_layout.get_partial_shape();
-            if (wei_ps.is_static() && wei_ps.size() == 5 &&
-                wei_ps[0].get_length() == static_cast<int64_t>(prim->groups) &&
-                wei_ps[1].get_length() == 1 && wei_ps[2].get_length() == 1 &&
-                wei_ps[3].get_length() <= 5 && wei_ps[4].get_length() <= 5) {
+            if (wei_ps.is_static() && wei_ps.size() == 5 && wei_ps[0].get_length() == static_cast<int64_t>(prim->groups) && wei_ps[1].get_length() == 1 &&
+                wei_ps[2].get_length() == 1 && wei_ps[3].get_length() <= 5 && wei_ps[4].get_length() <= 5) {
                 return false;
             }
         }
