@@ -1222,11 +1222,49 @@ bool is_dynamic_batch_byxf_shape_whitelisted(const convolution_node& node) {
 //    For some convolutions with batch sizes below 16, jit:ir is slower with byxf than with b_fs_yx_fsv16.
 //    The list restricts byxf selection because of this performance issue (CVS-196865).
 //
+static bool is_dynamic_1d_depthwise_bfyx(const convolution_node& node) {
+    if (!node.is_dynamic() || !node.get_fused_primitives().empty()) {
+        return false;
+    }
+    const auto prim = node.get_primitive();
+    if (prim->groups <= 1 || !prim->grouped_weights_shape || prim->deformable_mode) {
+        return false;
+    }
+    const auto input_layout = node.get_input_layout(0);
+    const auto output_layout = node.get_output_layout(0);
+    const auto& in_ps = input_layout.get_partial_shape();
+    const auto& out_ps = output_layout.get_partial_shape();
+    if (in_ps.size() != 4 || out_ps.size() != 4 || in_ps[2] != 1) {
+        return false;
+    }
+    if ((input_layout.data_type != data_types::f16 && input_layout.data_type != data_types::f32) ||
+        input_layout.data_type != output_layout.data_type) {
+        return false;
+    }
+    const auto weights_layout = node.weights().get_output_layout(false);
+    if (weights_layout.data_type != input_layout.data_type) {
+        return false;
+    }
+    const auto& wei_ps = weights_layout.get_partial_shape();
+    if (!wei_ps.is_static() || wei_ps.size() != 5) {
+        return false;
+    }
+    return wei_ps[0].get_length() == static_cast<int64_t>(prim->groups) &&
+           wei_ps[1].get_length() == 1 && wei_ps[2].get_length() == 1 &&
+           wei_ps[3].get_length() <= 5 && wei_ps[4].get_length() <= 5;
+}
+
 // Static batch:
 // - A convolution with a static batch and dynamic height or width keeps the default layout.
 //   node.is_dynamic() is true, but the batch is fixed.
 void layout_optimizer::set_onednn_dyn_conv_preferred_format(convolution_node& node) const {
     OPENVINO_ASSERT(node.is_dynamic());
+
+    if (is_dynamic_1d_depthwise_bfyx(node)) {
+        node.set_preferred_input_fmt(0, cldnn::format::bfyx);
+        node.set_preferred_output_fmt(0, cldnn::format::bfyx);
+        return;
+    }
 
     auto input_layout = node.get_input_layout(0);
     auto output_layout = node.get_output_layout();
@@ -1349,6 +1387,10 @@ format layout_optimizer::get_expected_format(convolution_node const& node) {
     // Use planar bfyx format for dynamic convolutions with explicit padding in clDNN
     if (node.is_dynamic() && output_layout.get_partial_shape().size() == 4 && node.use_explicit_padding() && !i8_u8_input &&
         (!use_onednn_impls || !onednn_valid_post_ops || node.has_padded_dependency())) {
+        return format::bfyx;
+    }
+
+    if (is_dynamic_1d_depthwise_bfyx(node)) {
         return format::bfyx;
     }
 

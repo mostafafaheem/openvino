@@ -50,6 +50,9 @@ struct TilePlan {
 };
 
 TilePlan PlanTile(const permute_params& params) {
+    if (params.is_shape_agnostic) {
+        return {kWgDim, true};
+    }
     const size_t exact = PickTileSize(params);
     if (exact != 0) {
         return {exact, false};
@@ -92,6 +95,7 @@ ParamsKey PermuteKernel_xy_swap::GetSupportedKey() const {
     k.EnableTensorOffset();
     k.EnableTensorPitches();
     k.EnableBatching();
+    k.EnableDynamicShapesSupport();
     return k;
 }
 
@@ -117,6 +121,9 @@ JitConstants PermuteKernel_xy_swap::GetJitConstants(const permute_params& params
 
 CommonDispatchData PermuteKernel_xy_swap::SetDefault(const permute_params& params) const {
     CommonDispatchData dispatchData;
+    if (params.has_dynamic_inputs()) {
+        return dispatchData;
+    }
     const auto& in = params.inputs[0];
     const TilePlan plan = PlanTile(params);
     const size_t tile_size = plan.tile;
@@ -147,11 +154,6 @@ bool PermuteKernel_xy_swap::Validate(const Params& p) const {
     }
     if (params.inputs[0].GetLayout() != DataLayout::bfyx ||
         params.outputs[0].GetLayout() != DataLayout::bfyx) {
-        DO_NOT_USE_THIS_KERNEL(p.layerID);
-    }
-    // No dynamic shapes for this initial implementation: tile size and divisibility
-    // are checked at compile time.
-    if (params.has_dynamic_tensors()) {
         DO_NOT_USE_THIS_KERNEL(p.layerID);
     }
     if (params.inputs[0].PitchesDifferFromLogicalDims() ||

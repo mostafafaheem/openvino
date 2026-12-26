@@ -23,6 +23,7 @@ ParamsKey ConvolutionKernel_bfyx_depthwise_weights_lwg::GetSupportedKey() const 
     k.EnableBatching();
     k.EnableDilation();
     k.EnableGroupedConvolution();
+    k.EnableDynamicShapesSupport();
     return k;
 }
 
@@ -50,10 +51,19 @@ bool ConvolutionKernel_bfyx_depthwise_weights_lwg::Validate(const Params& p) con
 
 ConvolutionKernelBase::DispatchData ConvolutionKernel_bfyx_depthwise_weights_lwg::SetDefault(const convolution_params& params, int /*autoTuneIndex*/) const {
     DispatchData dispatchData = Parent::SetDefault(params);
-    const auto& out = params.outputs[0];
+    if (!params.has_dynamic_inputs()) {
+        const auto& out = params.outputs[0];
+        constexpr size_t kElemsPerWi = 8;
+        const size_t yx_total = out.X().v * out.Y().v;
+        const size_t x_groups = CeilDiv(yx_total, 16 * kElemsPerWi);
+        size_t lws_f = 16;
+        while (lws_f > 1 && (out.Feature().v % lws_f != 0)) {
+            lws_f--;
+        }
 
-    dispatchData.gws = { Align(out.X().v * out.Y().v, 16), out.Feature().v, out.Batch().v };
-    dispatchData.lws = { 16, 1, 1 };
+        dispatchData.gws = { x_groups * 16, out.Feature().v, out.Batch().v };
+        dispatchData.lws = { 16, lws_f, 1 };
+    }
 
     return dispatchData;
 }
@@ -65,8 +75,10 @@ KernelsPriority ConvolutionKernel_bfyx_depthwise_weights_lwg::GetKernelsPriority
 JitConstants ConvolutionKernel_bfyx_depthwise_weights_lwg::GetJitConstants(const convolution_params& params,
                                                                            const DispatchData& dispatchData) const {
     auto mem_consts = ConvolutionKernelBase::GetJitConstants(params, dispatchData);
+    mem_consts.AddConstant(MakeJitConstant("ELEMS_PER_WI", 8));
 
-    if (params.padding_begin.x != 0 || params.padding_begin.y != 0) {
+    if (params.padding_begin.x != 0 || params.padding_begin.y != 0 ||
+        params.padding_end.x != 0 || params.padding_end.y != 0) {
         mem_consts.AddConstant(MakeJitConstant("BOUNDARY_CHECK", 1));
     }
 
