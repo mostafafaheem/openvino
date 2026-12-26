@@ -2,17 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#include "test_utils.h"
-#include "program_wrapper.h"
-#include "pass_manager.h"
-
-#include <intel_gpu/primitives/input_layout.hpp>
-#include <intel_gpu/primitives/strided_slice.hpp>
 #include <intel_gpu/primitives/activation.hpp>
 #include <intel_gpu/primitives/data.hpp>
-#include "strided_slice_inst.h"
+#include <intel_gpu/primitives/input_layout.hpp>
+#include <intel_gpu/primitives/strided_slice.hpp>
 
 #include "openvino/op/constant.hpp"
+#include "openvino/op/gated_delta_net.hpp"
 #include "openvino/op/gather.hpp"
 #include "openvino/op/maximum.hpp"
 #include "openvino/op/parameter.hpp"
@@ -22,7 +18,10 @@
 #include "openvino/op/squeeze.hpp"
 #include "openvino/op/subtract.hpp"
 #include "openvino/runtime/core.hpp"
-#include "openvino/op/gated_delta_net.hpp"
+#include "pass_manager.h"
+#include "program_wrapper.h"
+#include "strided_slice_inst.h"
+#include "test_utils.h"
 
 using namespace cldnn;
 using namespace ::tests;
@@ -3110,10 +3109,10 @@ TEST(strided_slice_gpu_mark_skippable, runtime_strides_not_skippable) {
 
 TEST(strided_slice_gpu_mixed_params, runtime_begin_const_end_strides_shrink_axis) {
     auto& engine = get_test_engine();
-    auto input = engine.allocate_memory({ ov::PartialShape{2, 3}, data_types::f32, format::bfyx });
-    auto begin = engine.allocate_memory({ ov::PartialShape{1}, data_types::i64, format::bfyx });
-    auto end = engine.allocate_memory({ ov::PartialShape{1}, data_types::i64, format::bfyx });
-    auto strides = engine.allocate_memory({ ov::PartialShape{1}, data_types::i64, format::bfyx });
+    auto input = engine.allocate_memory({ov::PartialShape{2, 3}, data_types::f32, format::bfyx});
+    auto begin = engine.allocate_memory({ov::PartialShape{1}, data_types::i64, format::bfyx});
+    auto end = engine.allocate_memory({ov::PartialShape{1}, data_types::i64, format::bfyx});
+    auto strides = engine.allocate_memory({ov::PartialShape{1}, data_types::i64, format::bfyx});
 
     set_values<float>(input, {0.f, 1.f, 2.f, 3.f, 4.f, 5.f});
     set_values<int64_t>(begin, {1});
@@ -3126,17 +3125,14 @@ TEST(strided_slice_gpu_mixed_params, runtime_begin_const_end_strides_shrink_axis
     topology.add(data("end", end));
     topology.add(data("strides", strides));
     topology.add(strided_slice("strided_slice",
-                               std::vector<input_info>{input_info("input"),
-                                                       input_info("begin"),
-                                                       input_info("end"),
-                                                       input_info("strides")},
-                               {},    // runtime begin
-                               {0},   // const end
-                               {1},   // const strides
+                               std::vector<input_info>{input_info("input"), input_info("begin"), input_info("end"), input_info("strides")},
+                               {},   // runtime begin
+                               {0},  // const end
+                               {1},  // const strides
                                {0},
                                {0},
                                {},
-                               {1},   // shrink_axis_mask
+                               {1},  // shrink_axis_mask
                                {},
                                ov::Shape{}));
     topology.add(reorder("output", input_info("strided_slice"), format::bfyx, data_types::f32));
@@ -3187,9 +3183,7 @@ TEST(strided_slice_gpu_dynamic_prefix, gdn_snapshots_prefix_slice_matches_gather
 
         ov::OutputVector outputs;
         for (int64_t offset = 0; offset < snapshot_count; ++offset) {
-            auto end = std::make_shared<ov::op::v1::Maximum>(
-                std::make_shared<ov::op::v1::Subtract>(tokens, i64({1}, {offset})),
-                i64({1}, {1}));
+            auto end = std::make_shared<ov::op::v1::Maximum>(std::make_shared<ov::op::v1::Subtract>(tokens, i64({1}, {offset})), i64({1}, {1}));
             auto prefix = [&](const ov::Output<ov::Node>& value) -> ov::Output<ov::Node> {
                 if (offset == 0) {
                     return value;
@@ -3197,12 +3191,10 @@ TEST(strided_slice_gpu_dynamic_prefix, gdn_snapshots_prefix_slice_matches_gather
                 if (use_slice) {
                     return std::make_shared<ov::op::v8::Slice>(value, i64({1}, {0}), end, i64({1}, {1}), i64({1}, {1}));
                 }
-                auto indices = std::make_shared<ov::op::v4::Range>(
-                    i64({}, {0}), std::make_shared<ov::op::v0::Squeeze>(end), i64({}, {1}), ov::element::i64);
+                auto indices = std::make_shared<ov::op::v4::Range>(i64({}, {0}), std::make_shared<ov::op::v0::Squeeze>(end), i64({}, {1}), ov::element::i64);
                 return std::make_shared<ov::op::v8::Gather>(value, indices, i64({}, {1}));
             };
-            auto gdn = std::make_shared<ov::op::internal::GatedDeltaNet>(
-                prefix(q), prefix(k), prefix(v), state, prefix(g), prefix(beta), true, 1e-6f, 1e-6f);
+            auto gdn = std::make_shared<ov::op::internal::GatedDeltaNet>(prefix(q), prefix(k), prefix(v), state, prefix(g), prefix(beta), true, 1e-6f, 1e-6f);
             if (offset == 0) {
                 outputs.push_back(gdn->output(0));
             }

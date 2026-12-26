@@ -2,29 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#include "test_utils.h"
-
-#include <intel_gpu/primitives/data.hpp>
+#include <intel_gpu/primitives/activation.hpp>
 #include <intel_gpu/primitives/arg_max_min.hpp>
+#include <intel_gpu/primitives/data.hpp>
+#include <intel_gpu/primitives/eltwise.hpp>
+#include <intel_gpu/primitives/gemm.hpp>
+#include <intel_gpu/primitives/input_layout.hpp>
+#include <intel_gpu/primitives/permute.hpp>
+#include <intel_gpu/primitives/reduce.hpp>
 #include <intel_gpu/primitives/reshape.hpp>
 #include <intel_gpu/primitives/shape_of.hpp>
-#include <intel_gpu/primitives/reduce.hpp>
-#include <intel_gpu/primitives/input_layout.hpp>
-#include <intel_gpu/primitives/eltwise.hpp>
-#include <intel_gpu/primitives/permute.hpp>
-#include <intel_gpu/primitives/activation.hpp>
-#include <intel_gpu/primitives/gemm.hpp>
 #include <intel_gpu/primitives/stateless_kv.hpp>
-
-#include "reshape_inst.h"
-#include "program_wrapper.h"
 
 #include "openvino/op/constant.hpp"
 #include "openvino/op/gather.hpp"
 #include "openvino/op/parameter.hpp"
 #include "openvino/op/squeeze.hpp"
 #include "openvino/runtime/core.hpp"
-
+#include "program_wrapper.h"
+#include "reshape_inst.h"
+#include "test_utils.h"
 
 using namespace cldnn;
 using namespace ::tests;

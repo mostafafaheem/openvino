@@ -167,20 +167,18 @@ TEST_P(strided_slice_test_partial_const, shape_infer) {
     auto begin_prim = std::make_shared<input_layout>("begin", p.begin_layout);
     auto end_prim = std::make_shared<input_layout>("end", p.end_layout);
     auto strides_prim = std::make_shared<input_layout>("strides", p.strides_layout);
-    auto strided_slice_prim = std::make_shared<strided_slice>("output",
-                                                              std::vector<input_info>{input_info("input"),
-                                                                                      input_info("begin"),
-                                                                                      input_info("end"),
-                                                                                      input_info("strides")},
-                                                              p.begin_data,
-                                                              p.end_data,
-                                                              p.strides_data,
-                                                              p.begin_mask,
-                                                              p.end_mask,
-                                                              p.new_axis_mask,
-                                                              p.shrink_axis_mask,
-                                                              p.ellipsis_mask,
-                                                              ov::Shape{});
+    auto strided_slice_prim =
+        std::make_shared<strided_slice>("output",
+                                        std::vector<input_info>{input_info("input"), input_info("begin"), input_info("end"), input_info("strides")},
+                                        p.begin_data,
+                                        p.end_data,
+                                        p.strides_data,
+                                        p.begin_mask,
+                                        p.end_mask,
+                                        p.new_axis_mask,
+                                        p.shrink_axis_mask,
+                                        p.ellipsis_mask,
+                                        ov::Shape{});
 
     cldnn::program prog(engine);
     auto& input_node = prog.get_or_create(input_prim);
@@ -200,54 +198,80 @@ TEST_P(strided_slice_test_partial_const, shape_infer) {
     EXPECT_EQ(res[0], p.expected_layout);
 }
 
-INSTANTIATE_TEST_SUITE_P(smoke, strided_slice_test_partial_const,
-    testing::ValuesIn(std::vector<strided_slice_test_params>{
-        // Static [n_seq, ctx_per_seq, n_heads, head_size], slice axis 1 with runtime end
-        {
-            layout{ov::PartialShape{2, 512, 8, 64}, data_types::f16, format::bfyx},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {0, 0},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {1, 1},
-            {1, 0}, {1, 0}, {}, {}, {},
-            layout{ov::PartialShape{2, ov::Dimension(0, 512), 8, 64}, data_types::f16, format::bfyx}
-        },
-        // Static [1, 1, ctx, n_heads * head_size], slice axis 2 with runtime end
-        {
-            layout{ov::PartialShape{1, 1, 512, 512}, data_types::f16, format::bfyx},
-            layout{ov::PartialShape{3}, data_types::i64, format::bfyx}, {0, 0, 0},
-            layout{ov::PartialShape{3}, data_types::i64, format::bfyx}, {},
-            layout{ov::PartialShape{3}, data_types::i64, format::bfyx}, {1, 1, 1},
-            {1, 1, 0}, {1, 1, 0}, {}, {}, {},
-            layout{ov::PartialShape{1, 1, ov::Dimension(0, 512), 512}, data_types::f16, format::bfyx}
-        },
-        // Dynamic batch [?, ctx_per_seq, n_heads, head_size], slice axis 1 with runtime end
-        {
-            layout{ov::PartialShape{-1, 512, 8, 64}, data_types::f16, format::bfyx},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {0, 0},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {1, 1},
-            {1, 0}, {1, 0}, {}, {}, {},
-            layout{ov::PartialShape{-1, ov::Dimension(0, 512), 8, 64}, data_types::f16, format::bfyx}
-        },
-        // Dynamic [?, ?, n_heads, head_size], slice axis 1 with runtime end
-        {
-            layout{ov::PartialShape{-1, -1, 8, 64}, data_types::f16, format::bfyx},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {0, 0},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {},
-            layout{ov::PartialShape{2}, data_types::i64, format::bfyx}, {1, 1},
-            {1, 0}, {1, 0}, {}, {}, {},
-            layout{ov::PartialShape{-1, -1, 8, 64}, data_types::f16, format::bfyx}
-        },
-        // Runtime begin with ellipsis before new_axis must count new_axis without begin values
-        // (last dim stays dynamic per strided_slice_shape_inference.hpp TODO #167791)
-        {
-            layout{ov::PartialShape{2, 3, 4}, data_types::f16, format::bfyx},
-            layout{ov::PartialShape{3}, data_types::i64, format::bfyx}, {},
-            layout{ov::PartialShape{3}, data_types::i64, format::bfyx}, {0, 0, 0},
-            layout{ov::PartialShape{3}, data_types::i64, format::bfyx}, {1, 1, 1},
-            {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {}, {1, 0, 0},
-            layout{ov::PartialShape{2, 3, 1, ov::Dimension(0, 4)}, data_types::f16, format::bfyx}
-        },
-    }));
+INSTANTIATE_TEST_SUITE_P(smoke,
+                         strided_slice_test_partial_const,
+                         testing::ValuesIn(std::vector<strided_slice_test_params>{
+                             // Static [n_seq, ctx_per_seq, n_heads, head_size], slice axis 1 with runtime end
+                             {layout{ov::PartialShape{2, 512, 8, 64}, data_types::f16, format::bfyx},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {0, 0},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {1, 1},
+                              {1, 0},
+                              {1, 0},
+                              {},
+                              {},
+                              {},
+                              layout{ov::PartialShape{2, ov::Dimension(0, 512), 8, 64}, data_types::f16, format::bfyx}},
+                             // Static [1, 1, ctx, n_heads * head_size], slice axis 2 with runtime end
+                             {layout{ov::PartialShape{1, 1, 512, 512}, data_types::f16, format::bfyx},
+                              layout{ov::PartialShape{3}, data_types::i64, format::bfyx},
+                              {0, 0, 0},
+                              layout{ov::PartialShape{3}, data_types::i64, format::bfyx},
+                              {},
+                              layout{ov::PartialShape{3}, data_types::i64, format::bfyx},
+                              {1, 1, 1},
+                              {1, 1, 0},
+                              {1, 1, 0},
+                              {},
+                              {},
+                              {},
+                              layout{ov::PartialShape{1, 1, ov::Dimension(0, 512), 512}, data_types::f16, format::bfyx}},
+                             // Dynamic batch [?, ctx_per_seq, n_heads, head_size], slice axis 1 with runtime end
+                             {layout{ov::PartialShape{-1, 512, 8, 64}, data_types::f16, format::bfyx},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {0, 0},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {1, 1},
+                              {1, 0},
+                              {1, 0},
+                              {},
+                              {},
+                              {},
+                              layout{ov::PartialShape{-1, ov::Dimension(0, 512), 8, 64}, data_types::f16, format::bfyx}},
+                             // Dynamic [?, ?, n_heads, head_size], slice axis 1 with runtime end
+                             {layout{ov::PartialShape{-1, -1, 8, 64}, data_types::f16, format::bfyx},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {0, 0},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {},
+                              layout{ov::PartialShape{2}, data_types::i64, format::bfyx},
+                              {1, 1},
+                              {1, 0},
+                              {1, 0},
+                              {},
+                              {},
+                              {},
+                              layout{ov::PartialShape{-1, -1, 8, 64}, data_types::f16, format::bfyx}},
+                             // Runtime begin with ellipsis before new_axis must count new_axis without begin values
+                             // (last dim stays dynamic per strided_slice_shape_inference.hpp TODO #167791)
+                             {layout{ov::PartialShape{2, 3, 4}, data_types::f16, format::bfyx},
+                              layout{ov::PartialShape{3}, data_types::i64, format::bfyx},
+                              {},
+                              layout{ov::PartialShape{3}, data_types::i64, format::bfyx},
+                              {0, 0, 0},
+                              layout{ov::PartialShape{3}, data_types::i64, format::bfyx},
+                              {1, 1, 1},
+                              {0, 0, 1},
+                              {0, 0, 1},
+                              {0, 1, 0},
+                              {},
+                              {1, 0, 0},
+                              layout{ov::PartialShape{2, 3, 1, ov::Dimension(0, 4)}, data_types::f16, format::bfyx}},
+                         }));
 
 }  // shape_infer_tests

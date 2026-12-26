@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
-#include "strided_slice_inst.h"
-#include "primitive_type_base.h"
-#include "json_object.h"
 #include <array>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "json_object.h"
+#include "primitive_type_base.h"
+#include "strided_slice_inst.h"
 #include "strided_slice_shape_inference.hpp"
 
 namespace cldnn {
@@ -80,20 +80,18 @@ std::vector<layout> strided_slice_inst::calc_output_layouts(strided_slice_node c
             if (output_len >= num_of_shrink_axis_bit) {
                 output_len -= num_of_shrink_axis_bit;
             }
-            return { layout{ov::PartialShape::dynamic(output_len), input0_layout.data_type, format::get_default_format(output_len)} };
+            return {layout{ov::PartialShape::dynamic(output_len), input0_layout.data_type, format::get_default_format(output_len)}};
         }
-        return { layout{ov::PartialShape::dynamic(), input0_layout.data_type, input0_layout.format} };
+        return {layout{ov::PartialShape::dynamic(), input0_layout.data_type, input0_layout.format}};
     };
 
     ShapeType begin_shape = get_param_shape(begin_data, 1);
     ShapeType end_shape = get_param_shape(end_data, 2);
     ShapeType strides_shape = get_param_shape(strides_data, 3);
 
-    const bool all_const_params = (!begin_data.empty() || constant_mem.count(1) > 0)
-        && (!end_data.empty() || constant_mem.count(2) > 0)
-        && (!strides_data.empty() || constant_mem.count(3) > 0);
-    if (!all_const_params &&
-        (!begin_shape.rank().compatible(1) || !end_shape.rank().compatible(1) || !strides_shape.rank().compatible(1))) {
+    const bool all_const_params = (!begin_data.empty() || constant_mem.count(1) > 0) && (!end_data.empty() || constant_mem.count(2) > 0) &&
+                                  (!strides_data.empty() || constant_mem.count(3) > 0);
+    if (!all_const_params && (!begin_shape.rank().compatible(1) || !end_shape.rank().compatible(1) || !strides_shape.rank().compatible(1))) {
         return fallback_layout();
     }
 
@@ -115,10 +113,7 @@ std::vector<layout> strided_slice_inst::calc_output_layouts(strided_slice_node c
     std::array<std::optional<cldnn::mem_lock<uint8_t, mem_lock_type::read>>, 3> mem_locks;
     auto add_const_param = [&](size_t dep_idx, const std::vector<int64_t>& data, const ShapeType& shape) {
         if (!data.empty()) {
-            const_data.emplace(
-                dep_idx,
-                make_tensor({shape, data_types::i64, format::bfyx},
-                            const_cast<void*>(static_cast<const void*>(data.data()))));
+            const_data.emplace(dep_idx, make_tensor({shape, data_types::i64, format::bfyx}, const_cast<void*>(static_cast<const void*>(data.data()))));
         } else if (constant_mem.count(dep_idx) > 0) {
             auto mem = constant_mem.at(dep_idx);
             auto& lock = mem_locks[dep_idx - 1].emplace(mem, impl_param.get_stream());
