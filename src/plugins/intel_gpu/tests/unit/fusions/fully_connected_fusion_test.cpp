@@ -1707,9 +1707,14 @@ TEST(fc_onednn_fused_eltwise_lower_rank_peer, dynamic_4d_with_inplace_cropped_3d
         topo.add(input_layout("peer_all", layout{ov::PartialShape{num_splits, -1, N}, data_types::f16, format::bfyx}));
         topo.add(activation("peer_act", input_info("peer_all"), activation_func::relu));
         topo.add(data("axis", axis_mem));
-        topo.add(crop("peer_slice", {input_info("peer_act"), input_info("axis")},
-                      tensor(1), tensor(batch(1), feature(0), spatial(0, 0)),
-                      crop_ngraph_op_mode::split, 1, /*axis=*/0, num_splits));
+        topo.add(crop("peer_slice",
+                      {input_info("peer_act"), input_info("axis")},
+                      tensor(1),
+                      tensor(batch(1), feature(0), spatial(0, 0)),
+                      crop_ngraph_op_mode::split,
+                      1,
+                      /*axis=*/0,
+                      num_splits));
         topo.add(data("weights", weights_mem));
         topo.add(fully_connected("fc_prim", input_info("input"), "weights", "", data_types::f16, 4, 2));
         topo.add(activation("gelu", input_info("fc_prim"), activation_func::gelu_tanh));
