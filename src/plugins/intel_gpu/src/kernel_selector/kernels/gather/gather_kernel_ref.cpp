@@ -276,30 +276,35 @@ JitConstants GatherKernelRef::GetJitConstants(const gather_params& params) const
         jit.AddConstant(MakeJitConstant("GATHER_AXIS_SHAPE_INFO_INDEX", GetGatherAxisIndexInShapeInfo(params)));
     }
 
+    const auto input0_dt = params.inputs[0].GetDType();
+    const bool sub_byte_input = (input0_dt == Datatype::UINT4 || input0_dt == Datatype::INT4 || input0_dt == Datatype::UINT2);
+
     if (!params.fused_ops.empty()) {
         std::vector<std::string> idx_order;
         idx_order = GetOrder(params.outputs[0].GetDims().size());
-        FusedOpsConfiguration conf = {"", idx_order, "val", params.compressed ? params.outputs[0].GetDType() : params.inputs[0].GetDType()};
+        FusedOpsConfiguration conf = {"", idx_order, "val", (params.compressed || sub_byte_input) ? params.outputs[0].GetDType() : input0_dt};
         jit.Merge(MakeFusedOpsJitConstants(params, {conf}));
+    }
+
+    if (input0_dt == Datatype::UINT4) {
+        jit.AddConstants({MakeJitConstant("INPUT0_IS_UINT4", 1)});
+        jit.Merge(make_sub_byte_packed_type_jit_constant("INT4_PACKED_TYPE", WeightsType::UINT4, 2));
+    } else if (input0_dt == Datatype::INT4) {
+        jit.AddConstants({MakeJitConstant("INPUT0_IS_INT4", 1)});
+        jit.Merge(make_sub_byte_packed_type_jit_constant("INT4_PACKED_TYPE", WeightsType::INT4, 2));
+    } else if (input0_dt == Datatype::UINT2) {
+        jit.AddConstants({MakeJitConstant("INPUT0_IS_UINT2", 1)});
+        jit.Merge(make_sub_byte_packed_type_jit_constant("UINT2_PACKED_TYPE", WeightsType::UINT2, 4));
     }
 
     if (params.compressed) {
         jit.AddConstants({MakeJitConstant("COMPRESSED_WEIGHTS", 1)});
-        if (params.inputs[0].GetDType() == Datatype::INT8 || params.inputs[0].GetDType() == Datatype::UINT8) {
+        if (input0_dt == Datatype::INT8 || input0_dt == Datatype::UINT8) {
             jit.AddConstants({MakeJitConstant("COMPRESSED_WEIGHTS_INT8", 1)});
-        } else if (params.inputs[0].GetDType() == Datatype::INT4 || params.inputs[0].GetDType() == Datatype::UINT4) {
+        } else if (input0_dt == Datatype::INT4 || input0_dt == Datatype::UINT4) {
             jit.AddConstants({MakeJitConstant("COMPRESSED_WEIGHTS_INT4", 1)});
-        } else if (params.inputs[0].GetDType() == Datatype::UINT2) {
+        } else if (input0_dt == Datatype::UINT2) {
             jit.AddConstants({MakeJitConstant("COMPRESSED_WEIGHTS_UINT2", 1)});
-        }
-
-        auto wt = params.inputs[0].GetDType();
-        if (wt == Datatype::UINT4) {
-            jit.Merge(make_sub_byte_packed_type_jit_constant("INT4_PACKED_TYPE", WeightsType::UINT4, 2));
-        } else if (wt == Datatype::INT4) {
-            jit.Merge(make_sub_byte_packed_type_jit_constant("INT4_PACKED_TYPE", WeightsType::INT4, 2));
-        } else if (wt == Datatype::UINT2) {
-            jit.Merge(make_sub_byte_packed_type_jit_constant("UINT2_PACKED_TYPE", WeightsType::UINT2, 4));
         }
 
         const size_t scale_groups_num = params.decompression_scale.LogicalSize();
@@ -337,11 +342,6 @@ bool GatherKernelRef::Validate(const Params& p) const {
         if (!IsFusedPrimitiveSupported(fused_op)) {
             DO_NOT_USE_THIS_KERNEL(p.layerID);
         }
-    }
-
-    // u2 dictionaries are only unpacked on the compressed path.
-    if (params.inputs[0].GetDType() == Datatype::UINT2 && !params.compressed) {
-        DO_NOT_USE_THIS_KERNEL(p.layerID);
     }
 
     if (params.outputs[0].is_dynamic()) {

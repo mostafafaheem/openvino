@@ -103,6 +103,37 @@ KERNEL(gather_ref)(
     }
 	// Variable val for fused ops
 	OUTPUT_TYPE val = TO_OUTPUT_TYPE(val_compute);
+#elif INPUT0_IS_UINT4 || INPUT0_IS_INT4 || INPUT0_IS_UINT2
+    OUTPUT_COMPUTE_TYPE val_compute = OUTPUT_VAL_ZERO;
+
+    #if GATHER_AXIS_SHAPE_INFO_INDEX
+        bool in_bounds = (INPUT_AXIS_INDEX >= 0 && INPUT_AXIS_INDEX < shape_info[GATHER_AXIS_SHAPE_INFO_INDEX]);
+    #elif AXIS_DIM
+        bool in_bounds = (INPUT_AXIS_INDEX >= 0 && INPUT_AXIS_INDEX < AXIS_DIM);
+    #else
+        bool in_bounds = true;
+    #endif
+
+    if (in_bounds) {
+        #if INPUT0_IS_UINT4
+            INPUT0_TYPE val_packed = dictionary[dictionary_idx / 2];
+            uchar2 val_unpacked = unpack_to_uchar(*((INT4_PACKED_TYPE*)&val_packed));
+            uchar val_elem = (dictionary_idx & 1) ? val_unpacked.s1 : val_unpacked.s0;
+            val_compute = TO_OUTPUT_COMPUTE_TYPE(val_elem);
+        #elif INPUT0_IS_INT4
+            INPUT0_TYPE val_packed = dictionary[dictionary_idx / 2];
+            char2 val_unpacked = unpack_to_char(*((INT4_PACKED_TYPE*)&val_packed));
+            char val_elem = (dictionary_idx & 1) ? val_unpacked.s1 : val_unpacked.s0;
+            val_compute = TO_OUTPUT_COMPUTE_TYPE(val_elem);
+        #elif INPUT0_IS_UINT2
+            INPUT0_TYPE val_packed = dictionary[dictionary_idx / 4];
+            uchar4 val_unpacked = unpack_to_uchar(*((UINT2_PACKED_TYPE*)&val_packed));
+            uchar val_elem = ((uchar*)(&val_unpacked))[dictionary_idx & 3];
+            val_compute = TO_OUTPUT_COMPUTE_TYPE(val_elem);
+        #endif
+    }
+    // Variable val for fused ops
+    OUTPUT_TYPE val = TO_OUTPUT_TYPE(val_compute);
 #else
     #if GATHER_AXIS_SHAPE_INFO_INDEX
         INPUT0_COMPUTE_TYPE val_compute = (INPUT_AXIS_INDEX >= 0 && INPUT_AXIS_INDEX < shape_info[GATHER_AXIS_SHAPE_INFO_INDEX]) ? DECODE_INPUT0_COMPUTE_TYPE(dictionary[dictionary_idx]) : 0;
