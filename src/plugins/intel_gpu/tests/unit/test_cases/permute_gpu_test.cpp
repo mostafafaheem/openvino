@@ -2566,7 +2566,7 @@ TEST_P(permute_tile_swap_fx_6d, combined) {
 // Constraints (see PermuteKernel_xy_swap::Validate):
 //   * 4D plain bfyx layout only.
 //   * Order must be {0, 1, 3, 2}.
-//   * No dynamic shapes; pitches must equal logical dims.
+//   * Supports both static and dynamic shapes; pitches must equal logical dims.
 // X and Y need NOT be tile-aligned: when no supported tile size (32/16)
 // divides both X and Y, the kernel uses a WG_DIM tile with per-tile
 // remainder handling.
@@ -2607,6 +2607,80 @@ TEST_P(permute_xy_swap, combined) {
     run_test<cldnn::data_types::u8>(p.sizes, p.format_fsv, "permute_xy_swap", {0, 1, 3, 2});
     run_test<cldnn::data_types::i8>(p.sizes, p.format_fsv, "permute_xy_swap", {0, 1, 3, 2});
     run_test<cldnn::data_types::i32>(p.sizes, p.format_fsv, "permute_xy_swap", {0, 1, 3, 2});
+}
+
+TEST(permute_xy_swap_dynamic, multiple_shapes_and_types) {
+    auto& engine = get_test_engine();
+
+    auto run_for_type = [&](data_types dt) {
+        const auto in_dyn_layout = layout{ov::PartialShape::dynamic(4), dt, format::bfyx};
+        topology topo;
+        topo.add(input_layout("input", in_dyn_layout));
+        topo.add(permute("perm", input_info("input"), {0, 1, 3, 2}));
+        topo.add(reorder("out", input_info("perm"), format::bfyx, data_types::f32));
+
+        auto cfg = get_test_default_config(engine);
+        cfg.set_property(ov::intel_gpu::optimize_data(true));
+        cfg.set_property(ov::intel_gpu::allow_new_shape_infer(true));
+
+        network net(engine, topo, cfg);
+        bool found_xy_swap = false;
+        for (const auto& info : net.get_primitives_info()) {
+            if (info.original_id == "perm" || info.original_id == "out") {
+                found_xy_swap |= (info.kernel_id.find("permute_xy_swap") != std::string::npos);
+            }
+        }
+        ASSERT_TRUE(found_xy_swap);
+
+        const std::vector<std::array<int64_t, 4>> shapes = {
+            {1, 4, 32, 64},
+            {2, 3, 17, 33},
+            {1, 8, 72, 100},
+        };
+        for (const auto& s : shapes) {
+            const int64_t B = s[0], F = s[1], Y = s[2], X = s[3];
+            const size_t total = static_cast<size_t>(B * F * Y * X);
+            auto in_mem = engine.allocate_memory({{B, F, Y, X}, dt, format::bfyx});
+            if (dt == data_types::f32) {
+                std::vector<float> vals(total);
+                for (size_t i = 0; i < total; ++i) vals[i] = static_cast<float>(i % 89) - 44.0f;
+                set_values(in_mem, vals);
+            } else if (dt == data_types::f16) {
+                std::vector<ov::float16> vals(total);
+                for (size_t i = 0; i < total; ++i) vals[i] = ov::float16(static_cast<float>(i % 89) - 44.0f);
+                set_values(in_mem, vals);
+            } else {
+                std::vector<uint8_t> vals(total);
+                for (size_t i = 0; i < total; ++i) vals[i] = static_cast<uint8_t>(i % 251);
+                set_values(in_mem, vals);
+            }
+
+            net.set_input_data("input", in_mem);
+            auto outputs = net.execute();
+            auto out_mem = outputs.at("out").get_memory();
+            mem_lock<float> out_ptr(out_mem, get_test_stream());
+            ASSERT_EQ(outputs.at("out").get_layout().count(), total);
+
+            for (int64_t b = 0; b < B; ++b) {
+                for (int64_t f = 0; f < F; ++f) {
+                    for (int64_t out_y = 0; out_y < X; ++out_y) {
+                        for (int64_t out_x = 0; out_x < Y; ++out_x) {
+                            const size_t dst_i = static_cast<size_t>(((b * F + f) * X + out_y) * Y + out_x);
+                            const size_t src_i = static_cast<size_t>(((b * F + f) * Y + out_x) * X + out_y);
+                            const float expected = (dt == data_types::u8)
+                                                       ? static_cast<float>(src_i % 251)
+                                                       : (static_cast<float>(src_i % 89) - 44.0f);
+                            ASSERT_FLOAT_EQ(out_ptr[dst_i], expected) << "dst_i=" << dst_i;
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    run_for_type(data_types::f32);
+    run_for_type(data_types::f16);
+    run_for_type(data_types::u8);
 }
 
 struct TiledPerformancePermuteTest : TiledPermuteTest
