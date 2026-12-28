@@ -2212,27 +2212,35 @@ JitConstants FusedOpsCodeGenerator::MakeOpJitConstants(const FusedOpsConfigurati
     switch (desc.GetType()) {
         case KernelType::ELTWISE: {
             auto p = desc.GetOpParams<eltwise_fuse_params>();
-            std::string op;
+            auto acc_t = get_acc_t();
+            const bool is_fp = (acc_t == Datatype::F32 || acc_t == Datatype::F16 || acc_t == Datatype::BF16);
+            std::string expr;
             switch (p->mode) {
             case kernel_selector::EltwiseMode::ADD:
-                op = "+";
+                expr = input_vars[0] + "+" + input_vars[1];
                 break;
             case kernel_selector::EltwiseMode::MUL:
-                op = "*";
+                expr = input_vars[0] + "*" + input_vars[1];
                 break;
             case kernel_selector::EltwiseMode::SUB:
-                op = "-";
+                expr = input_vars[0] + "-" + input_vars[1];
                 break;
             case kernel_selector::EltwiseMode::DIV:
-                op = "/";
+                expr = input_vars[0] + "/" + input_vars[1];
+                break;
+            case kernel_selector::EltwiseMode::MAX:
+                expr = std::string(is_fp ? "fmax" : "max") + "(" + input_vars[0] + ", " + input_vars[1] + ")";
+                break;
+            case kernel_selector::EltwiseMode::MIN:
+                expr = std::string(is_fp ? "fmin" : "min") + "(" + input_vars[0] + ", " + input_vars[1] + ")";
                 break;
             default:
                 throw std::runtime_error("[clDNN] Eltwise mode is not supported in fused ops codegen");
             }
 
             auto tmp_var = out_var + "_tmp";
-            auto acc_t_type = GetType(get_acc_t(), vec_size);
-            op_decls += "\\\n\t" + acc_t_type + " " + tmp_var + " = " + input_vars[0] + op + input_vars[1] + ";";
+            auto acc_t_type = GetType(acc_t, vec_size);
+            op_decls += "\\\n\t" + acc_t_type + " " + tmp_var + " = " + expr + ";";
             if (floor_integer_div) {
                 auto tmp_var_rem = tmp_var + "_rem";
                 op_decls += "\\\n\t" + acc_t_type + " " + tmp_var_rem + " = " + input_vars[0] + " % " + input_vars[1] + ";";

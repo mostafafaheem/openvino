@@ -398,6 +398,12 @@ JitConstants FusedOpsCodeGenerator::make_op_jit_constants(const FusedOpsConfigur
         case eltwise_mode::div:
             op = input_vars[0] / input_vars[1];
             break;
+        case eltwise_mode::max:
+            op = concat(get_acc_t().is_real() ? "fmax(" : "max(", input_vars[0], ", ", input_vars[1], ")");
+            break;
+        case eltwise_mode::min:
+            op = concat(get_acc_t().is_real() ? "fmin(" : "min(", input_vars[0], ", ", input_vars[1], ")");
+            break;
         default:
             OPENVINO_THROW("[GPU] Eltwise mode is not supported in fused ops codegen");
         }

@@ -1991,6 +1991,10 @@ void program_node::create_onednn_primitive_attributes(const std::vector<fused_pr
                 }
             } else if (desc.typed_desc<eltwise>()->mode == eltwise_mode::div) {
                 set_binary_op(dnnl::algorithm::binary_div, onednn_post_op_type::binary_div);
+            } else if (desc.typed_desc<eltwise>()->mode == eltwise_mode::max) {
+                set_binary_op(dnnl::algorithm::binary_max, onednn_post_op_type::binary_max);
+            } else if (desc.typed_desc<eltwise>()->mode == eltwise_mode::min) {
+                set_binary_op(dnnl::algorithm::binary_min, onednn_post_op_type::binary_min);
             } else {
                 std::stringstream error_msg;
                 error_msg << "Unsupported eltwise mode: " << static_cast<int>(desc.typed_desc<eltwise>()->mode) << ". ";
