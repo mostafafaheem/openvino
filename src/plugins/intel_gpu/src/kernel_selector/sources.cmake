@@ -720,6 +720,8 @@ set(GPU_KERNEL_SELECTOR_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/kernels/stft/stft_kernel_ref.h
     ${CMAKE_CURRENT_LIST_DIR}/kernels/stft/stft_kernel_selector.cpp
     ${CMAKE_CURRENT_LIST_DIR}/kernels/stft/stft_kernel_selector.h
+    ${CMAKE_CURRENT_LIST_DIR}/kernels/strided_slice/strided_slice_kernel_opt.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/kernels/strided_slice/strided_slice_kernel_opt.h
     ${CMAKE_CURRENT_LIST_DIR}/kernels/strided_slice/strided_slice_kernel_ref.cpp
     ${CMAKE_CURRENT_LIST_DIR}/kernels/strided_slice/strided_slice_kernel_ref.h
     ${CMAKE_CURRENT_LIST_DIR}/kernels/strided_slice/strided_slice_kernel_selector.cpp
@@ -1021,6 +1023,7 @@ set(GPU_KERNEL_SELECTOR_CL_KERNELS
     ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/sparse_fill_empty_rows_ref.cl
     ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/stft_opt.cl
     ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/stft_ref.cl
+    ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/strided_slice_opt.cl
     ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/strided_slice_ref.cl
     ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/swiglu_gpu_opt.cl
     ${CMAKE_CURRENT_LIST_DIR}/cl_kernels/swiglu_gpu_ref.cl
