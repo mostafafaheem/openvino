@@ -2742,6 +2742,98 @@ TEST(gather_gpu, u2_uncompressed_not_supported) {
     EXPECT_ANY_THROW({ network net(engine, topology, config); });
 }
 
+TEST(gather_gpu, sub_byte_uncompressed_to_f16) {
+    auto& engine = get_test_engine();
+
+    // Row 0: u4 {1, 2, 13, 15, 0, 7, 8, 9} -> bytes {0x21, 0xFD, 0x70, 0x98}
+    // Row 1: u4 {15, 0, 5, 10, 3, 12, 6, 11} -> bytes {0x0F, 0xA5, 0xC3, 0xB6}
+    auto u4_mem = engine.allocate_memory({{2, 2, 4}, data_types::u4, format::bfyx});
+    set_values<uint8_t>(u4_mem, {0x21, 0xFD, 0x70, 0x98, 0x0F, 0xA5, 0xC3, 0xB6});
+
+    // Row 0: i4 {1, -2, -8, 7, 0, -1, 3, -4} -> nibbles {1, E, 8, 7, 0, F, 3, C} -> bytes {0xE1, 0x78, 0xF0, 0xC3}
+    // Row 1: i4 {-5, 6, -3, 4, 2, -6, -7, 5} -> nibbles {B, 6, D, 4, 2, A, 9, 5} -> bytes {0x6B, 0x4D, 0xA2, 0x59}
+    auto i4_mem = engine.allocate_memory({{2, 2, 4}, data_types::i4, format::bfyx});
+    set_values<uint8_t>(i4_mem, {0xE1, 0x78, 0xF0, 0xC3, 0x6B, 0x4D, 0xA2, 0x59});
+
+    // Row 0: u2 {1, 2, 3, 0, 1, 2, 3, 0} -> bytes {0x39, 0x39}
+    // Row 1: u2 {3, 2, 1, 0, 3, 2, 1, 0} -> bytes {0x1B, 0x1B}
+    auto u2_mem = engine.allocate_memory({{2, 2, 4}, data_types::u2, format::bfyx});
+    set_values<uint8_t>(u2_mem, {0x39, 0x39, 0x1B, 0x1B});
+
+    auto idx_mem = engine.allocate_memory({{2}, data_types::i32, format::bfyx});
+    set_values(idx_mem, {1, 0});
+
+    auto run_case = [&](memory::ptr dict_mem, const std::vector<float>& expected) {
+        auto cvt = reorder("out", input_info("g"), format::bfyx, data_types::f16);
+        cvt.truncate = true;
+        topology topo(input_layout("idx", layout{ov::PartialShape::dynamic(1), data_types::i32, format::bfyx}),
+                      data("dict", dict_mem),
+                      gather("g", input_info("dict"), input_info("idx"), 0, 3, ov::Shape{}, 0),
+                      cvt);
+
+        auto config = get_test_default_config(engine);
+        config.set_property(ov::intel_gpu::allow_new_shape_infer(true));
+        config.set_property(ov::intel_gpu::optimize_data(true));
+
+        network net(engine, topo, config);
+        net.set_input_data("idx", idx_mem);
+        auto outputs = net.execute();
+        ASSERT_EQ(outputs.size(), size_t(1));
+
+        auto out_mem = outputs.begin()->second.get_memory();
+        cldnn::mem_lock<ov::float16> out_ptr(out_mem, get_test_stream());
+        ASSERT_EQ(out_mem->get_layout().count(), expected.size());
+        for (size_t i = 0; i < expected.size(); i++) {
+            ASSERT_FLOAT_EQ(expected[i], static_cast<float>(out_ptr[i])) << "i = " << i;
+        }
+    };
+
+    run_case(u4_mem, {15, 0, 5, 10, 3, 12, 6, 11, 1, 2, 13, 15, 0, 7, 8, 9});
+    run_case(i4_mem, {-5, 6, -3, 4, 2, -6, -7, 5, 1, -2, -8, 7, 0, -1, 3, -4});
+    run_case(u2_mem, {3, 2, 1, 0, 3, 2, 1, 0, 1, 2, 3, 0, 1, 2, 3, 0});
+}
+
+TEST(gather_gpu, sub_byte_uncompressed_oob_and_fused_op) {
+    auto& engine = get_test_engine();
+
+    // Dynamic dictionary along axis 0 (GATHER_AXIS_SHAPE_INFO_INDEX == 0) + fused ReLU post-op.
+    // Row 0: i4 {1, -2, -8, 7, 0, -1, 3, -4} -> bytes {0xE1, 0x78, 0xF0, 0xC3}
+    // Row 1: i4 {-5, 6, -3, 4, 2, -6, -7, 5} -> bytes {0x6B, 0x4D, 0xA2, 0x59}
+    auto i4_mem = engine.allocate_memory({{2, 2, 4}, data_types::i4, format::bfyx});
+    set_values<uint8_t>(i4_mem, {0xE1, 0x78, 0xF0, 0xC3, 0x6B, 0x4D, 0xA2, 0x59});
+
+    // Index 5 is out of bounds for axis_dim = 2 and must produce 0 rather than reading past dictionary.
+    auto idx_mem = engine.allocate_memory({{2}, data_types::i32, format::bfyx});
+    set_values(idx_mem, {1, 5});
+
+    auto cvt = reorder("cvt", input_info("g"), format::bfyx, data_types::f16);
+    cvt.truncate = true;
+    topology topo(input_layout("dict", layout{ov::PartialShape{ov::Dimension::dynamic(), 2, 4}, data_types::i4, format::bfyx}),
+                  input_layout("idx", layout{ov::PartialShape::dynamic(1), data_types::i32, format::bfyx}),
+                  gather("g", input_info("dict"), input_info("idx"), 0, 3, ov::Shape{}, 0),
+                  cvt,
+                  activation("act", input_info("cvt"), activation_func::relu),
+                  reorder("out", input_info("act"), format::bfyx, data_types::f32));
+
+    auto config = get_test_default_config(engine);
+    config.set_property(ov::intel_gpu::allow_new_shape_infer(true));
+    config.set_property(ov::intel_gpu::optimize_data(true));
+
+    network net(engine, topo, config);
+    net.set_input_data("dict", i4_mem);
+    net.set_input_data("idx", idx_mem);
+    auto outputs = net.execute();
+    ASSERT_EQ(outputs.size(), size_t(1));
+
+    auto out_mem = outputs.at("out").get_memory();
+    cldnn::mem_lock<float> out_ptr(out_mem, get_test_stream());
+    const std::vector<float> expected = {0, 6, 0, 4, 2, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0};
+    ASSERT_EQ(out_mem->get_layout().count(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        ASSERT_FLOAT_EQ(expected[i], out_ptr[i]) << "i = " << i;
+    }
+}
+
 TEST_F(gather_gpu_tests, compressed_scale_zp) {
     this->test_compressed_scale_zp(false);
 }
