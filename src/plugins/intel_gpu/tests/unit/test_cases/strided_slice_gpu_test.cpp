@@ -3137,15 +3137,18 @@ TEST(strided_slice_opt_gpu, static_aligned_unaligned_and_tail) {
         const size_t total = static_cast<size_t>(B * F * Y * X);
         if (dt == data_types::f32) {
             std::vector<float> vals(total);
-            for (size_t i = 0; i < total; ++i) vals[i] = static_cast<float>(i % 97) - 48.0f;
+            for (size_t i = 0; i < total; ++i)
+                vals[i] = static_cast<float>(i % 97) - 48.0f;
             set_values(in_mem, vals);
         } else if (dt == data_types::f16) {
             std::vector<ov::float16> vals(total);
-            for (size_t i = 0; i < total; ++i) vals[i] = ov::float16(static_cast<float>(i % 97) - 48.0f);
+            for (size_t i = 0; i < total; ++i)
+                vals[i] = ov::float16(static_cast<float>(i % 97) - 48.0f);
             set_values(in_mem, vals);
         } else {
             std::vector<uint8_t> vals(total);
-            for (size_t i = 0; i < total; ++i) vals[i] = static_cast<uint8_t>(i % 251);
+            for (size_t i = 0; i < total; ++i)
+                vals[i] = static_cast<uint8_t>(i % 251);
             set_values(in_mem, vals);
         }
 
@@ -3161,9 +3164,7 @@ TEST(strided_slice_opt_gpu, static_aligned_unaligned_and_tail) {
                 for (int64_t y = 0; y < Y; ++y) {
                     for (int64_t x = begin_x; x < end_x; ++x, ++idx) {
                         const size_t src_i = static_cast<size_t>(((b * F + f) * Y + y) * X + x);
-                        const float expected = (dt == data_types::u8)
-                                                   ? static_cast<float>(src_i % 251)
-                                                   : (static_cast<float>(src_i % 97) - 48.0f);
+                        const float expected = (dt == data_types::u8) ? static_cast<float>(src_i % 251) : (static_cast<float>(src_i % 97) - 48.0f);
                         ASSERT_FLOAT_EQ(out_ptr[idx], expected) << "idx=" << idx;
                     }
                 }
@@ -3189,17 +3190,8 @@ TEST(strided_slice_opt_gpu, dynamic_i64_max_and_runtime_step_fallback) {
     topo.add(input_layout("begin", idx_layout));
     topo.add(input_layout("end", idx_layout));
     topo.add(input_layout("strides", idx_layout));
-    topo.add(strided_slice("ss",
-                           input_info("input"),
-                           input_info("begin"),
-                           input_info("end"),
-                           input_info("strides"),
-                           {0, 0, 0, 0},
-                           {0, 0, 0, 0},
-                           {},
-                           {},
-                           {},
-                           {}));
+    topo.add(
+        strided_slice("ss", input_info("input"), input_info("begin"), input_info("end"), input_info("strides"), {0, 0, 0, 0}, {0, 0, 0, 0}, {}, {}, {}, {}));
     topo.add(reorder("out", input_info("ss"), format::bfyx, data_types::f32));
 
     auto cfg = get_test_default_config(engine);
@@ -3219,7 +3211,8 @@ TEST(strided_slice_opt_gpu, dynamic_i64_max_and_runtime_step_fallback) {
         const int64_t B = 1, F = 2, Y = 3;
         auto in_mem = engine.allocate_memory({{B, F, Y, X}, data_types::f16, format::bfyx});
         std::vector<ov::float16> in_vals(static_cast<size_t>(B * F * Y * X));
-        for (size_t i = 0; i < in_vals.size(); ++i) in_vals[i] = ov::float16(static_cast<float>(i % 61) - 30.0f);
+        for (size_t i = 0; i < in_vals.size(); ++i)
+            in_vals[i] = ov::float16(static_cast<float>(i % 61) - 30.0f);
         set_values(in_mem, in_vals);
 
         auto b_mem = engine.allocate_memory(idx_layout);
@@ -3271,17 +3264,8 @@ TEST(strided_slice_opt_gpu, static_input_dynamic_output) {
     topo.add(input_layout("begin", idx_layout));
     topo.add(input_layout("end", idx_layout));
     topo.add(input_layout("strides", idx_layout));
-    topo.add(strided_slice("ss",
-                           input_info("input"),
-                           input_info("begin"),
-                           input_info("end"),
-                           input_info("strides"),
-                           {0, 0, 0, 0},
-                           {0, 0, 0, 0},
-                           {},
-                           {},
-                           {},
-                           {}));
+    topo.add(
+        strided_slice("ss", input_info("input"), input_info("begin"), input_info("end"), input_info("strides"), {0, 0, 0, 0}, {0, 0, 0, 0}, {}, {}, {}, {}));
     topo.add(reorder("out", input_info("ss"), format::bfyx, data_types::f32));
 
     auto cfg = get_test_default_config(engine);
@@ -3291,7 +3275,8 @@ TEST(strided_slice_opt_gpu, static_input_dynamic_output) {
     network net(engine, topo, cfg);
     auto in_mem = engine.allocate_memory(in_layout);
     std::vector<ov::float16> in_vals(static_cast<size_t>(B * F * Y * X));
-    for (size_t i = 0; i < in_vals.size(); ++i) in_vals[i] = ov::float16(static_cast<float>(i % 53));
+    for (size_t i = 0; i < in_vals.size(); ++i)
+        in_vals[i] = ov::float16(static_cast<float>(i % 53));
     set_values(in_mem, in_vals);
 
     auto b_mem = engine.allocate_memory(idx_layout);
