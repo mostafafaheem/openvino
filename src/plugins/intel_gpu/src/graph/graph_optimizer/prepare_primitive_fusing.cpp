@@ -1217,10 +1217,10 @@ void prepare_primitive_fusing::fuse_simple_primitives(program &p) {
             }
 
 #ifdef ENABLE_ONEDNN_FOR_GPU
-            if (use_binary_clamp_for_onednn_fc && activation_func == cldnn::activation_func::clamp &&
-                !activation_node.is_output() && !activation_node.get_primitive()->additional_params_input.is_valid() &&
-                !activation_node.has_fused_primitives() && !activation_node.get_users().empty() &&
-                input.is_type<fully_connected>() && lo.get_preferred_impl_type(input, format::any) == impl_types::onednn) {
+            if (use_binary_clamp_for_onednn_fc && activation_func == cldnn::activation_func::clamp && !activation_node.is_output() &&
+                !activation_node.get_primitive()->additional_params_input.is_valid() && !activation_node.has_fused_primitives() &&
+                !activation_node.get_users().empty() && input.is_type<fully_connected>() &&
+                lo.get_preferred_impl_type(input, format::any) == impl_types::onednn) {
                 const auto act_prim = activation_node.get_primitive();
                 const float lo_val = act_prim->additional_params.a;
                 const float hi_val = act_prim->additional_params.b;
