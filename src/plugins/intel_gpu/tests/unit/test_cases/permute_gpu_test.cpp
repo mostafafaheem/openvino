@@ -2643,15 +2643,18 @@ TEST(permute_xy_swap_dynamic, multiple_shapes_and_types) {
             auto in_mem = engine.allocate_memory({{B, F, Y, X}, dt, format::bfyx});
             if (dt == data_types::f32) {
                 std::vector<float> vals(total);
-                for (size_t i = 0; i < total; ++i) vals[i] = static_cast<float>(i % 89) - 44.0f;
+                for (size_t i = 0; i < total; ++i)
+                    vals[i] = static_cast<float>(i % 89) - 44.0f;
                 set_values(in_mem, vals);
             } else if (dt == data_types::f16) {
                 std::vector<ov::float16> vals(total);
-                for (size_t i = 0; i < total; ++i) vals[i] = ov::float16(static_cast<float>(i % 89) - 44.0f);
+                for (size_t i = 0; i < total; ++i)
+                    vals[i] = ov::float16(static_cast<float>(i % 89) - 44.0f);
                 set_values(in_mem, vals);
             } else {
                 std::vector<uint8_t> vals(total);
-                for (size_t i = 0; i < total; ++i) vals[i] = static_cast<uint8_t>(i % 251);
+                for (size_t i = 0; i < total; ++i)
+                    vals[i] = static_cast<uint8_t>(i % 251);
                 set_values(in_mem, vals);
             }
 
@@ -2667,9 +2670,7 @@ TEST(permute_xy_swap_dynamic, multiple_shapes_and_types) {
                         for (int64_t out_x = 0; out_x < Y; ++out_x) {
                             const size_t dst_i = static_cast<size_t>(((b * F + f) * X + out_y) * Y + out_x);
                             const size_t src_i = static_cast<size_t>(((b * F + f) * Y + out_x) * X + out_y);
-                            const float expected = (dt == data_types::u8)
-                                                       ? static_cast<float>(src_i % 251)
-                                                       : (static_cast<float>(src_i % 89) - 44.0f);
+                            const float expected = (dt == data_types::u8) ? static_cast<float>(src_i % 251) : (static_cast<float>(src_i % 89) - 44.0f);
                             ASSERT_FLOAT_EQ(out_ptr[dst_i], expected) << "dst_i=" << dst_i;
                         }
                     }
