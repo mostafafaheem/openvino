@@ -14672,8 +14672,10 @@ TEST(convolution_gpu_depthwise_1d_dynamic, bfyx_weights_lwg_fast_path_and_padded
 
         std::vector<float> w_f32(static_cast<size_t>(C * kw));
         std::vector<float> b_f32(static_cast<size_t>(C));
-        for (size_t i = 0; i < w_f32.size(); ++i) w_f32[i] = static_cast<float>((static_cast<int>(i) % 7) - 3) * 0.25f;
-        for (size_t i = 0; i < b_f32.size(); ++i) b_f32[i] = static_cast<float>(i) * 0.125f - 0.5f;
+        for (size_t i = 0; i < w_f32.size(); ++i)
+            w_f32[i] = static_cast<float>((static_cast<int>(i) % 7) - 3) * 0.25f;
+        for (size_t i = 0; i < b_f32.size(); ++i)
+            b_f32[i] = static_cast<float>(i) * 0.125f - 0.5f;
 
         auto w_mem = engine.allocate_memory(w_layout);
         auto b_mem = engine.allocate_memory(b_layout);
@@ -14725,7 +14727,8 @@ TEST(convolution_gpu_depthwise_1d_dynamic, bfyx_weights_lwg_fast_path_and_padded
             const int64_t out_x = X + 2 * pad_x - kw + 1;
             const size_t total_in = static_cast<size_t>(B * C * X);
             std::vector<float> in_f32(total_in);
-            for (size_t i = 0; i < total_in; ++i) in_f32[i] = static_cast<float>((static_cast<int>(i) % 11) - 5) * 0.25f;
+            for (size_t i = 0; i < total_in; ++i)
+                in_f32[i] = static_cast<float>((static_cast<int>(i) % 11) - 5) * 0.25f;
 
             auto in_mem = engine.allocate_memory({{B, C, 1, X}, dt, format::bfyx});
             if (dt == data_types::f32) {
