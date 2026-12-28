@@ -14660,3 +14660,107 @@ TEST(convolution_gpu_winograd_offset_range, fused_2x3_validate) {
         {"weights_above_2^32", 18944, 18912, 32, 32, 1, false},
     });
 }
+
+TEST(convolution_gpu_depthwise_1d_dynamic, bfyx_weights_lwg_fast_path_and_padded) {
+    auto& engine = get_test_engine();
+
+    auto run_case = [&](data_types dt, int64_t kw, int64_t pad_x, bool expect_lwg) {
+        const int64_t C = 16;
+        const auto in_dyn_layout = layout{ov::PartialShape{ov::Dimension::dynamic(), C, 1, ov::Dimension::dynamic()}, dt, format::bfyx};
+        const auto w_layout = layout{ov::PartialShape{C, 1, 1, 1, kw}, dt, format::goiyx};
+        const auto b_layout = layout{ov::PartialShape{1, C, 1, 1}, dt, format::bfyx};
+
+        std::vector<float> w_f32(static_cast<size_t>(C * kw));
+        std::vector<float> b_f32(static_cast<size_t>(C));
+        for (size_t i = 0; i < w_f32.size(); ++i) w_f32[i] = static_cast<float>((static_cast<int>(i) % 7) - 3) * 0.25f;
+        for (size_t i = 0; i < b_f32.size(); ++i) b_f32[i] = static_cast<float>(i) * 0.125f - 0.5f;
+
+        auto w_mem = engine.allocate_memory(w_layout);
+        auto b_mem = engine.allocate_memory(b_layout);
+        if (dt == data_types::f32) {
+            set_values(w_mem, w_f32);
+            set_values(b_mem, b_f32);
+        } else {
+            std::vector<ov::float16> w_f16(w_f32.begin(), w_f32.end());
+            std::vector<ov::float16> b_f16(b_f32.begin(), b_f32.end());
+            set_values(w_mem, w_f16);
+            set_values(b_mem, b_f16);
+        }
+
+        topology topo;
+        topo.add(input_layout("input", in_dyn_layout));
+        topo.add(data("weights", w_mem));
+        topo.add(data("bias", b_mem));
+        topo.add(convolution("conv",
+                             input_info("input"),
+                             "weights",
+                             "bias",
+                             static_cast<uint32_t>(C),
+                             ov::Strides{1, 1},
+                             ov::Strides{1, 1},
+                             ov::CoordinateDiff{0, pad_x},
+                             ov::CoordinateDiff{0, pad_x},
+                             true));
+        topo.add(reorder("out", input_info("conv"), format::bfyx, data_types::f32));
+
+        auto cfg = get_test_default_config(engine);
+        cfg.set_property(ov::intel_gpu::optimize_data(true));
+        cfg.set_property(ov::intel_gpu::allow_new_shape_infer(true));
+
+        network net(engine, topo, cfg);
+        if (expect_lwg) {
+            bool found_lwg = false;
+            for (const auto& info : net.get_primitives_info()) {
+                if (info.original_id == "conv") {
+                    found_lwg = (info.kernel_id.find("convolution_gpu_bfyx_depthwise_weights_lwg") != std::string::npos);
+                }
+            }
+            ASSERT_TRUE(found_lwg);
+        }
+
+        // Test both small ragged width (19) and multi-workgroup width (145 > 16 * 8 = 128).
+        for (const auto& bx : std::vector<std::pair<int64_t, int64_t>>{{1, 19}, {2, 145}}) {
+            const int64_t B = bx.first;
+            const int64_t X = bx.second;
+            const int64_t out_x = X + 2 * pad_x - kw + 1;
+            const size_t total_in = static_cast<size_t>(B * C * X);
+            std::vector<float> in_f32(total_in);
+            for (size_t i = 0; i < total_in; ++i) in_f32[i] = static_cast<float>((static_cast<int>(i) % 11) - 5) * 0.25f;
+
+            auto in_mem = engine.allocate_memory({{B, C, 1, X}, dt, format::bfyx});
+            if (dt == data_types::f32) {
+                set_values(in_mem, in_f32);
+            } else {
+                std::vector<ov::float16> in_f16(in_f32.begin(), in_f32.end());
+                set_values(in_mem, in_f16);
+            }
+
+            net.set_input_data("input", in_mem);
+            auto outputs = net.execute();
+            auto out_mem = outputs.at("out").get_memory();
+            mem_lock<float> out_ptr(out_mem, get_test_stream());
+            ASSERT_EQ(outputs.at("out").get_layout().count(), static_cast<size_t>(B * C * out_x));
+
+            const float tol = (dt == data_types::f16) ? 1e-2f : 1e-4f;
+            for (int64_t b = 0; b < B; ++b) {
+                for (int64_t c = 0; c < C; ++c) {
+                    for (int64_t ox = 0; ox < out_x; ++ox) {
+                        float ref = b_f32[static_cast<size_t>(c)];
+                        for (int64_t k = 0; k < kw; ++k) {
+                            const int64_t ix = ox - pad_x + k;
+                            if (ix >= 0 && ix < X) {
+                                ref += in_f32[static_cast<size_t>((b * C + c) * X + ix)] * w_f32[static_cast<size_t>(c * kw + k)];
+                            }
+                        }
+                        const size_t dst_i = static_cast<size_t>((b * C + c) * out_x + ox);
+                        ASSERT_NEAR(out_ptr[dst_i], ref, tol) << "b=" << b << " c=" << c << " ox=" << ox;
+                    }
+                }
+            }
+        }
+    };
+
+    run_case(data_types::f16, 3, 0, true);
+    run_case(data_types::f32, 5, 0, true);
+    run_case(data_types::f16, 3, 1, false);
+}
