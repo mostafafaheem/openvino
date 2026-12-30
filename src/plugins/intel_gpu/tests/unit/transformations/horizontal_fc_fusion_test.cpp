@@ -22,6 +22,7 @@
 #include "openvino/op/add.hpp"
 #include "openvino/op/multiply.hpp"
 #include "openvino/op/convert.hpp"
+#include "openvino/op/transpose.hpp"
 #include "openvino/pass/manager.hpp"
 
 #include <transformations/utils/utils.hpp>
@@ -818,3 +819,444 @@ INSTANTIATE_TEST_SUITE_P(TransformationTests,
                          FullyConnectedHorizontalFusionMatchingI8Group32,
                          ::testing::Bool(),
                          FullyConnectedHorizontalFusionMatchingI8Group32::get_test_case_name);
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_compressed_dynamic_mixed_add_bias) {
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, 1, -1, 256});
+        auto w0 = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{8, 256}, {1});
+        auto w1 = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{8, 256}, {2});
+        auto w2 = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{8, 256}, {3});
+        auto s0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{8, 8}, {0.25f});
+        auto s1 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{8, 8}, {0.5f});
+        auto s2 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{8, 8}, {0.75f});
+        auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, w0, std::make_shared<ov::intel_gpu::op::Placeholder>(), s0);
+        auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>(), s1);
+        auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>(), s2);
+        auto add0 = std::make_shared<ov::op::v1::Add>(fc0, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 8}, {1.0f}));
+        auto add2 = std::make_shared<ov::op::v1::Add>(fc2, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 8}, {2.0f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(add0, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(fc1, ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(add2, ov::element::f32);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, 1, -1, 256});
+        std::vector<int8_t> w(24 * 256, 1);
+        std::fill(w.begin() + 8 * 256, w.begin() + 16 * 256, 2);
+        std::fill(w.begin() + 16 * 256, w.end(), 3);
+        std::vector<float> s(24 * 8, 0.25f);
+        std::fill(s.begin() + 8 * 8, s.begin() + 16 * 8, 0.5f);
+        std::fill(s.begin() + 16 * 8, s.end(), 0.75f);
+        std::vector<float> b(24, 0.0f);
+        std::fill(b.begin(), b.begin() + 8, 1.0f);
+        std::fill(b.begin() + 16, b.end(), 2.0f);
+        auto wf = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{24, 256}, w);
+        auto sf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{24, 8}, s);
+        auto bf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 24}, b);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, wf, bf, sf);
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(fc,
+                                                                 ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {3}),
+                                                                 ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {8, 8, 8}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(split->output(0), ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f32);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_uncompressed_4d_leading_ones_weights_and_mixed_bias_ranks) {
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, 1, -1, 64});
+        auto w0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 32, 64}, {1.0f});
+        auto w1 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 32, 64}, {2.0f});
+        auto w2 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{32, 64}, {3.0f});
+        auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w0, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto add0 = std::make_shared<ov::op::v1::Add>(fc0, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 1, 32}, {1.0f}));
+        auto add2 = std::make_shared<ov::op::v1::Add>(fc2, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 32}, {2.0f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(add0, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(fc1, ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(add2, ov::element::f32);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, 1, -1, 64});
+        std::vector<float> fused_w(96 * 64, 1.0f);
+        std::fill(fused_w.begin() + 32 * 64, fused_w.begin() + 64 * 64, 2.0f);
+        std::fill(fused_w.begin() + 64 * 64, fused_w.end(), 3.0f);
+        std::vector<float> fused_b(96, 0.0f);
+        std::fill(fused_b.begin(), fused_b.begin() + 32, 1.0f);
+        std::fill(fused_b.begin() + 64, fused_b.end(), 2.0f);
+        auto wf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{96, 64}, fused_w);
+        auto bf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 1, 96}, fused_b);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, wf, bf);
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(fc,
+                                                                 ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {3}),
+                                                                 ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {32, 32, 32}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(split->output(0), ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f32);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_mixed_compressed_and_uncompressed_no_fusion) {
+    auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+    auto w0 = ov::op::v0::Constant::create(ov::element::u4, ov::Shape{32, 64}, {1});
+    auto w1 = ov::op::v0::Constant::create(ov::element::u4, ov::Shape{32, 64}, {1});
+    auto s0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{32, 1}, {0.5f});
+    auto s1 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{32, 1}, {0.5f});
+    auto w2 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{32, 64}, {1.0f});
+    auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, w0, std::make_shared<ov::intel_gpu::op::Placeholder>(), s0);
+    auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>(), s1);
+    auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>());
+    model = std::make_shared<ov::Model>(ov::OutputVector{fc0, fc1, fc2}, ov::ParameterVector{input});
+    manager.register_pass<FullyConnectedHorizontalFusion>();
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_static_input_no_fusion) {
+    ov::ParameterVector params;
+    ov::OutputVector outputs;
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::Shape{1, 1, 16, 64});
+        params.push_back(input);
+        for (int i = 0; i < 3; ++i) {
+            auto w = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{32, 64}, {1.0f});
+            outputs.push_back(std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w, std::make_shared<ov::intel_gpu::op::Placeholder>()));
+        }
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::Shape{1, 1, 16, 64});
+        params.push_back(input);
+        for (int i = 0; i < 3; ++i) {
+            auto w = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{32, 64}, {1});
+            auto s = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{32, 2}, {0.5f});
+            outputs.push_back(std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, w, std::make_shared<ov::intel_gpu::op::Placeholder>(), s));
+        }
+    }
+    model = std::make_shared<ov::Model>(outputs, params);
+    manager.register_pass<FullyConnectedHorizontalFusion>();
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_uncompressed_i8_no_fusion) {
+    auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::i8, ov::PartialShape{1, -1, 64});
+    ov::OutputVector outputs;
+    for (int i = 0; i < 3; ++i) {
+        auto w = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{32, 64}, {1});
+        outputs.push_back(std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w, std::make_shared<ov::intel_gpu::op::Placeholder>(), ov::element::f32));
+    }
+    model = std::make_shared<ov::Model>(outputs, ov::ParameterVector{input});
+    manager.register_pass<FullyConnectedHorizontalFusion>();
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_non_squeezable_weights_no_fusion) {
+    ov::ParameterVector params;
+    ov::OutputVector outputs;
+    // 1. Leading singleton weight dims exceeding input rank (squeezing would change FC output rank).
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{-1, 64});
+        params.push_back(input);
+        for (int i = 0; i < 3; ++i) {
+            auto w = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 32, 64}, {1.0f});
+            outputs.push_back(std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w, std::make_shared<ov::intel_gpu::op::Placeholder>()));
+        }
+    }
+    // 2. Non-singleton leading weight dim (batched 3D weights).
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{2, -1, 64});
+        params.push_back(input);
+        for (int i = 0; i < 3; ++i) {
+            auto w = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{2, 32, 64}, {1.0f});
+            outputs.push_back(std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w, std::make_shared<ov::intel_gpu::op::Placeholder>()));
+        }
+    }
+    model = std::make_shared<ov::Model>(outputs, params);
+    manager.register_pass<FullyConnectedHorizontalFusion>();
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_scalar_zp_convert_transpose_chain) {
+    auto make_scalar_zp = []() {
+        auto zp_c = ov::op::v0::Constant::create(ov::element::u8, ov::Shape{1, 1}, {8});
+        auto zp_t = std::make_shared<ov::op::v1::Transpose>(zp_c, ov::op::v0::Constant::create(ov::element::i64, ov::Shape{2}, {1, 0}));
+        return std::make_shared<ov::op::v0::Convert>(zp_t, ov::element::f16);
+    };
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+        ov::OutputVector outputs;
+        for (int i = 0; i < 3; ++i) {
+            auto w = ov::op::v0::Constant::create(ov::element::u8, ov::Shape{16, 64}, {1});
+            auto s = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 1}, {0.5f});
+            auto fc = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(
+                input, w, std::make_shared<ov::intel_gpu::op::Placeholder>(), s, make_scalar_zp());
+            outputs.push_back(std::make_shared<ov::op::v0::Convert>(fc, ov::element::f32));
+        }
+        model = std::make_shared<ov::Model>(outputs, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+        auto wf = ov::op::v0::Constant::create(ov::element::u8, ov::Shape{48, 64}, {1});
+        auto sf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{48, 1}, {0.5f});
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(
+            input, wf, std::make_shared<ov::intel_gpu::op::Placeholder>(), sf, make_scalar_zp());
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(
+            fc,
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {2}),
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {16, 16, 16}));
+        ov::OutputVector outputs;
+        for (const auto& out : split->outputs()) {
+            outputs.push_back(std::make_shared<ov::op::v0::Convert>(out, ov::element::f32));
+        }
+        model_ref = std::make_shared<ov::Model>(outputs, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_uncompressed_f32_mixed_direct_and_add_bias) {
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f32, ov::PartialShape{1, -1, 64});
+        auto w0 = ov::op::v0::Constant::create(ov::element::f32, ov::Shape{16, 64}, {1.0f});
+        auto w1 = ov::op::v0::Constant::create(ov::element::f32, ov::Shape{32, 64}, {2.0f});
+        auto w2 = ov::op::v0::Constant::create(ov::element::f32, ov::Shape{16, 64}, {3.0f});
+        auto b0 = ov::op::v0::Constant::create(ov::element::f32, ov::Shape{1, 16}, {1.5f});
+        auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w0, b0);
+        auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto add1 = std::make_shared<ov::op::v1::Add>(fc1, ov::op::v0::Constant::create(ov::element::f32, ov::Shape{32}, {-0.5f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(fc0, ov::element::f16);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(add1, ov::element::f16);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(fc2, ov::element::f16);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f32, ov::PartialShape{1, -1, 64});
+        std::vector<float> fused_w(64 * 64, 1.0f);
+        std::fill(fused_w.begin() + 16 * 64, fused_w.begin() + 48 * 64, 2.0f);
+        std::fill(fused_w.begin() + 48 * 64, fused_w.end(), 3.0f);
+        std::vector<float> fused_b(64, 0.0f);
+        std::fill(fused_b.begin(), fused_b.begin() + 16, 1.5f);
+        std::fill(fused_b.begin() + 16, fused_b.begin() + 48, -0.5f);
+        auto wf = ov::op::v0::Constant::create(ov::element::f32, ov::Shape{64, 64}, fused_w);
+        auto bf = ov::op::v0::Constant::create(ov::element::f32, ov::Shape{1, 64}, fused_b);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, wf, bf);
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(
+            fc,
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {2}),
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {16, 32, 16}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(split->output(0), ov::element::f16);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f16);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f16);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_add_bias_rank_exceeds_fc_output_no_absorb) {
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{-1, 64});
+        auto w0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {1.0f});
+        auto w1 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {2.0f});
+        auto w2 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {3.0f});
+        auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w0, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto add0 = std::make_shared<ov::op::v1::Add>(fc0, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 16}, {1.0f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(add0, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(fc1, ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(fc2, ov::element::f32);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{-1, 64});
+        std::vector<float> fused_w(48 * 64, 1.0f);
+        std::fill(fused_w.begin() + 16 * 64, fused_w.begin() + 32 * 64, 2.0f);
+        std::fill(fused_w.begin() + 32 * 64, fused_w.end(), 3.0f);
+        auto wf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{48, 64}, fused_w);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, wf, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(
+            fc,
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {1}),
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {16, 16, 16}));
+        auto add0 = std::make_shared<ov::op::v1::Add>(split->output(0), ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 16}, {1.0f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(add0, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f32);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_mixed_scalar_multiply_and_post_add) {
+    // Whisper compressed decoder QKV pattern:
+    //   K: FCCompressed -> Multiply(0.5)
+    //   V: FCCompressed -> Add(b_v)
+    //   Q: FCCompressed -> Multiply(0.5) -> Add(b_q)
+    // Must hoist per-channel Multiply [0.5..., 1.0..., 0.5...] and Add [0..., b_v..., b_q...]
+    // before VariadicSplit so both fuse into the merged FC as post-ops.
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, 1, -1, 64});
+        auto wk = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{16, 64}, {1});
+        auto wv = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{16, 64}, {2});
+        auto wq = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{16, 64}, {3});
+        auto sk = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 2}, {0.25f});
+        auto sv = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 2}, {0.5f});
+        auto sq = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 2}, {0.75f});
+        auto fck = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, wk, std::make_shared<ov::intel_gpu::op::Placeholder>(), sk);
+        auto fcv = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, wv, std::make_shared<ov::intel_gpu::op::Placeholder>(), sv);
+        auto fcq = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, wq, std::make_shared<ov::intel_gpu::op::Placeholder>(), sq);
+        auto mul_k = std::make_shared<ov::op::v1::Multiply>(fck, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1}, {0.5f}));
+        auto add_v = std::make_shared<ov::op::v1::Add>(fcv, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 1, 16}, {1.5f}));
+        auto mul_q = std::make_shared<ov::op::v1::Multiply>(fcq, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1}, {0.5f}));
+        auto add_q = std::make_shared<ov::op::v1::Add>(mul_q, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 1, 16}, {-0.25f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(mul_k, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(add_v, ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(add_q, ov::element::f32);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, 1, -1, 64});
+        std::vector<int8_t> w(48 * 64, 1);
+        std::fill(w.begin() + 16 * 64, w.begin() + 32 * 64, 2);
+        std::fill(w.begin() + 32 * 64, w.end(), 3);
+        std::vector<float> s(48 * 2, 0.25f);
+        std::fill(s.begin() + 16 * 2, s.begin() + 32 * 2, 0.5f);
+        std::fill(s.begin() + 32 * 2, s.end(), 0.75f);
+        std::vector<float> mul_vals(48, 0.5f);
+        std::fill(mul_vals.begin() + 16, mul_vals.begin() + 32, 1.0f);
+        std::vector<float> add_vals(48, 0.0f);
+        std::fill(add_vals.begin() + 16, add_vals.begin() + 32, 1.5f);
+        std::fill(add_vals.begin() + 32, add_vals.end(), -0.25f);
+
+        auto wf = ov::op::v0::Constant::create(ov::element::i8, ov::Shape{48, 64}, w);
+        auto sf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{48, 2}, s);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnectedCompressed>(input, wf, std::make_shared<ov::intel_gpu::op::Placeholder>(), sf);
+        auto mul = std::make_shared<ov::op::v1::Multiply>(fc, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 1, 48}, mul_vals));
+        auto add = std::make_shared<ov::op::v1::Add>(mul, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 1, 48}, add_vals));
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(
+            add,
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {3}),
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {16, 16, 16}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(split->output(0), ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f32);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_mixed_scalar_multiply_no_post_add) {
+    // When no branch has a post-Multiply Add, pre-Multiply biases stay in the fused FC's bias input
+    // and only the per-channel Multiply is hoisted before VariadicSplit.
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+        auto w0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {1.0f});
+        auto w1 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {2.0f});
+        auto w2 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {3.0f});
+        auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w0, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto mul0 = std::make_shared<ov::op::v1::Multiply>(fc0, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{}, {0.5f}));
+        auto add1 = std::make_shared<ov::op::v1::Add>(fc1, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 16}, {1.0f}));
+        auto mul2 = std::make_shared<ov::op::v1::Multiply>(fc2, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{}, {2.0f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(mul0, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(add1, ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(mul2, ov::element::f32);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+        std::vector<float> fused_w(48 * 64, 1.0f);
+        std::fill(fused_w.begin() + 16 * 64, fused_w.begin() + 32 * 64, 2.0f);
+        std::fill(fused_w.begin() + 32 * 64, fused_w.end(), 3.0f);
+        std::vector<float> fused_b(48, 0.0f);
+        std::fill(fused_b.begin() + 16, fused_b.begin() + 32, 1.0f);
+        std::vector<float> mul_vals(48, 0.5f);
+        std::fill(mul_vals.begin() + 16, mul_vals.begin() + 32, 1.0f);
+        std::fill(mul_vals.begin() + 32, mul_vals.end(), 2.0f);
+
+        auto wf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{48, 64}, fused_w);
+        auto bf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 48}, fused_b);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, wf, bf);
+        auto mul = std::make_shared<ov::op::v1::Multiply>(fc, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 48}, mul_vals));
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(
+            mul,
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {2}),
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {16, 16, 16}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(split->output(0), ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f32);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
+
+TEST_F(TransformationTestsF, FullyConnectedHorizontalFusion_mixed_pre_bias_scaled_into_post_add) {
+    // Direct bias on branch 0 followed by Multiply(2.0) must be scaled by 2.0 when folded
+    // into the hoisted post-Multiply Add triggered by branch 2's post-Multiply Add.
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+        auto w0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {1.0f});
+        auto w1 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {2.0f});
+        auto w2 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{16, 64}, {3.0f});
+        auto b0 = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 16}, {1.5f});
+        auto fc0 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w0, b0);
+        auto fc1 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w1, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto fc2 = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, w2, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto mul0 = std::make_shared<ov::op::v1::Multiply>(fc0, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{}, {2.0f}));
+        auto add1 = std::make_shared<ov::op::v1::Add>(fc1, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 16}, {-0.5f}));
+        auto mul2 = std::make_shared<ov::op::v1::Multiply>(fc2, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{}, {0.5f}));
+        auto add2 = std::make_shared<ov::op::v1::Add>(mul2, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 16}, {0.25f}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(mul0, ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(add1, ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(add2, ov::element::f32);
+        model = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+        manager.register_pass<FullyConnectedHorizontalFusion>();
+    }
+    {
+        auto input = std::make_shared<ov::op::v0::Parameter>(ov::element::f16, ov::PartialShape{1, -1, 64});
+        std::vector<float> fused_w(48 * 64, 1.0f);
+        std::fill(fused_w.begin() + 16 * 64, fused_w.begin() + 32 * 64, 2.0f);
+        std::fill(fused_w.begin() + 32 * 64, fused_w.end(), 3.0f);
+        std::vector<float> mul_vals(48, 2.0f);
+        std::fill(mul_vals.begin() + 16, mul_vals.begin() + 32, 1.0f);
+        std::fill(mul_vals.begin() + 32, mul_vals.end(), 0.5f);
+        std::vector<float> add_vals(48, 3.0f);  // 1.5 * 2.0
+        std::fill(add_vals.begin() + 16, add_vals.begin() + 32, -0.5f);
+        std::fill(add_vals.begin() + 32, add_vals.end(), 0.25f);
+
+        auto wf = ov::op::v0::Constant::create(ov::element::f16, ov::Shape{48, 64}, fused_w);
+        auto fc = std::make_shared<ov::intel_gpu::op::FullyConnected>(input, wf, std::make_shared<ov::intel_gpu::op::Placeholder>());
+        auto mul = std::make_shared<ov::op::v1::Multiply>(fc, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 48}, mul_vals));
+        auto add = std::make_shared<ov::op::v1::Add>(mul, ov::op::v0::Constant::create(ov::element::f16, ov::Shape{1, 1, 48}, add_vals));
+        auto split = std::make_shared<ov::op::v1::VariadicSplit>(
+            add,
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{1}, {2}),
+            ov::op::v0::Constant::create(ov::element::i64, ov::Shape{3}, {16, 16, 16}));
+        auto out0 = std::make_shared<ov::op::v0::Convert>(split->output(0), ov::element::f32);
+        auto out1 = std::make_shared<ov::op::v0::Convert>(split->output(1), ov::element::f32);
+        auto out2 = std::make_shared<ov::op::v0::Convert>(split->output(2), ov::element::f32);
+        model_ref = std::make_shared<ov::Model>(ov::OutputVector{out0, out1, out2}, ov::ParameterVector{input});
+    }
+    comparator.enable(FunctionsComparator::ATTRIBUTES);
+    comparator.enable(FunctionsComparator::CONST_VALUES);
+}
